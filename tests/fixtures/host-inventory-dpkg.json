@@ -1,0 +1,19 @@
+{
+  "schema_version": "0.1.0",
+  "collected_at_unix": 1767000000,
+  "platform": "linux",
+  "architecture": "x86_64",
+  "os_pretty_name": "Example Linux 1.0",
+  "kernel_release": "6.8.0-example",
+  "collection_mode": "read-only-minimal",
+  "package_inventory": {
+    "manager": "dpkg",
+    "count": 2,
+    "truncated": false,
+    "warning": null,
+    "packages": [
+      { "name": "bash", "version": "5.2.15-2", "architecture": "amd64" },
+      { "name": "coreutils", "version": "9.1-1", "architecture": "amd64" }
+    ]
+  }
+}

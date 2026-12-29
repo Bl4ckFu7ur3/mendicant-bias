@@ -1,0 +1,536 @@
+use serde::Serialize;
+use std::env;
+use std::fs;
+use std::io::Read;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const SCHEMA_VERSION: &str = "0.1.0";
+const DEFAULT_MAX_PACKAGES: usize = 100_000;
+const MAX_COMMAND_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct PackageRecord {
+    name: String,
+    version: String,
+    architecture: String,
+}
+
+#[derive(Debug, Serialize)]
+struct PackageInventory {
+    manager: Option<&'static str>,
+    count: usize,
+    truncated: bool,
+    warning: Option<String>,
+    packages: Vec<PackageRecord>,
+}
+
+#[derive(Debug, Serialize)]
+struct HostInventory {
+    schema_version: &'static str,
+    collected_at_unix: u64,
+    platform: &'static str,
+    architecture: &'static str,
+    os_pretty_name: Option<String>,
+    kernel_release: Option<String>,
+    collection_mode: &'static str,
+    package_inventory: PackageInventory,
+}
+
+#[derive(Debug)]
+struct Args {
+    include_packages: bool,
+    max_packages: usize,
+}
+
+fn read_pretty_name() -> Option<String> {
+    let contents = fs::read_to_string("/etc/os-release").ok()?;
+    contents.lines().find_map(|line| {
+        let value = line.strip_prefix("PRETTY_NAME=")?;
+        let value = value.trim();
+        let unquoted = if value.len() >= 2
+            && ((value.starts_with('"') && value.ends_with('"'))
+                || (value.starts_with('\'') && value.ends_with('\'')))
+        {
+            &value[1..value.len() - 1]
+        } else {
+            value
+        };
+        Some(unquoted.to_string())
+    })
+}
+
+fn read_kernel_release() -> Option<String> {
+    fs::read_to_string("/proc/sys/kernel/osrelease")
+        .ok()
+        .map(|value| value.trim().to_string())
+}
+
+fn parse_dpkg_output(output: &str, max_packages: usize) -> PackageInventory {
+    let mut packages = Vec::new();
+    let mut truncated = false;
+
+    for line in output.lines() {
+        let fields: Vec<&str> = line.splitn(4, '\t').collect();
+        if fields.len() != 4 || fields[0] != "installed" {
+            continue;
+        }
+
+        let record = PackageRecord {
+            name: fields[1].trim().to_string(),
+            version: fields[2].trim().to_string(),
+            architecture: fields[3].trim().to_string(),
+        };
+        if record.name.is_empty() || record.version.is_empty() {
+            continue;
+        }
+        if packages.len() == max_packages {
+            truncated = true;
+            break;
+        }
+        packages.push(record);
+    }
+
+    PackageInventory {
+        manager: Some("dpkg"),
+        count: packages.len(),
+        packages,
+        truncated,
+        warning: None,
+    }
+}
+
+fn parse_rpm_output(output: &str, max_packages: usize) -> PackageInventory {
+    let mut packages = Vec::new();
+    let mut truncated = false;
+
+    for line in output.lines() {
+        let fields: Vec<&str> = line.splitn(3, '\t').collect();
+        if fields.len() != 3 {
+            continue;
+        }
+        let record = PackageRecord {
+            name: fields[0].trim().to_string(),
+            version: fields[1].trim().to_string(),
+            architecture: fields[2].trim().to_string(),
+        };
+        if record.name.is_empty() || record.version.is_empty() {
+            continue;
+        }
+        if packages.len() == max_packages {
+            truncated = true;
+            break;
+        }
+        packages.push(record);
+    }
+
+    PackageInventory {
+        manager: Some("rpm"),
+        count: packages.len(),
+        packages,
+        truncated,
+        warning: None,
+    }
+}
+
+fn run_read_only_command(candidates: &[&str], args: &[&str]) -> Result<Option<Vec<u8>>, String> {
+    run_read_only_command_with_timeout(candidates, args, COMMAND_TIMEOUT)
+}
+
+fn run_read_only_command_with_timeout(
+    candidates: &[&str],
+    args: &[&str],
+    timeout: Duration,
+) -> Result<Option<Vec<u8>>, String> {
+    let executable = candidates
+        .iter()
+        .copied()
+        .find(|candidate| Path::new(candidate).is_file());
+    let Some(executable) = executable else {
+        return Ok(None);
+    };
+
+    let mut child = Command::new(executable)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("could not run {}: {error}", executable))?;
+
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| format!("{} did not provide stdout", executable))?;
+    let reader = thread::spawn(move || {
+        let mut limited_stdout = stdout.take((MAX_COMMAND_OUTPUT_BYTES + 1) as u64);
+        let mut bytes = Vec::new();
+        limited_stdout
+            .read_to_end(&mut bytes)
+            .map(|_| bytes)
+            .map_err(|error| format!("could not read command output: {error}"))
+    });
+
+    let started = Instant::now();
+    let mut reader = Some(reader);
+    let mut captured_output: Option<Result<Vec<u8>, String>> = None;
+    let mut exit_status: Option<std::process::ExitStatus> = None;
+
+    // The loop only ends when both the child has exited and its stdout has been
+    // captured. Waiting for either one alone can block indefinitely: a wrapper
+    // process can exit while a grandchild still holds the pipe open. The
+    // deadline below therefore bounds the whole interaction, not just the child.
+    while captured_output.is_none() || exit_status.is_none() {
+        if captured_output.is_none() {
+            let reader_finished = reader
+                .as_ref()
+                .map(|handle| handle.is_finished())
+                .unwrap_or(false);
+            if reader_finished {
+                let handle = reader.take().expect("finished reader handle is present");
+                captured_output = Some(match handle.join() {
+                    Ok(result) => result,
+                    Err(_) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err("output reader thread panicked".to_string());
+                    }
+                });
+                match captured_output.as_ref().expect("output just stored") {
+                    Ok(bytes) if bytes.len() > MAX_COMMAND_OUTPUT_BYTES => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(format!("{} output exceeded the safety limit", executable));
+                    }
+                    Err(error) => {
+                        let error = error.clone();
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(error);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        if exit_status.is_none() {
+            match child.try_wait() {
+                Ok(Some(status)) => exit_status = Some(status),
+                Ok(None) => {}
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("could not check {} status: {error}", executable));
+                }
+            }
+        }
+
+        if captured_output.is_some() && exit_status.is_some() {
+            break;
+        }
+
+        if started.elapsed() >= timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            // The reader thread is deliberately detached instead of joined: it
+            // may be blocked on a pipe held open by a descendant process, and
+            // waiting for it would defeat the timeout.
+            drop(reader.take());
+            return Err(format!(
+                "{} exceeded the {} second time limit",
+                executable,
+                timeout.as_secs_f64()
+            ));
+        }
+
+        thread::sleep(Duration::from_millis(25));
+    }
+
+    let status = exit_status.expect("exit status is present when the loop ends");
+    let bytes = match captured_output {
+        Some(Ok(bytes)) => bytes,
+        Some(Err(error)) => return Err(error),
+        None => return Err("command output was not captured".to_string()),
+    };
+    if !status.success() {
+        return Err(format!("{} exited with status {}", executable, status));
+    }
+    Ok(Some(bytes))
+}
+
+fn collect_packages(max_packages: usize) -> PackageInventory {
+    let dpkg_args = [
+        "-W",
+        "-f=${db:Status-Status}\\t${Package}\\t${Version}\\t${Architecture}\\n",
+    ];
+    match run_read_only_command(&["/usr/bin/dpkg-query", "/bin/dpkg-query"], &dpkg_args) {
+        Ok(Some(bytes)) => {
+            let output = String::from_utf8_lossy(&bytes);
+            return parse_dpkg_output(&output, max_packages);
+        }
+        Err(error) => {
+            return PackageInventory {
+                manager: Some("dpkg"),
+                count: 0,
+                packages: Vec::new(),
+                truncated: false,
+                warning: Some(error),
+            };
+        }
+        Ok(None) => {}
+    }
+
+    let rpm_args = [
+        "-qa",
+        "--qf",
+        "%{NAME}\\t%{VERSION}-%{RELEASE}\\t%{ARCH}\\n",
+    ];
+    match run_read_only_command(&["/usr/bin/rpm", "/bin/rpm"], &rpm_args) {
+        Ok(Some(bytes)) => {
+            let output = String::from_utf8_lossy(&bytes);
+            parse_rpm_output(&output, max_packages)
+        }
+        Ok(None) => PackageInventory {
+            manager: None,
+            count: 0,
+            packages: Vec::new(),
+            truncated: false,
+            warning: Some("no supported package manager found (dpkg-query or rpm)".to_string()),
+        },
+        Err(error) => PackageInventory {
+            manager: Some("rpm"),
+            count: 0,
+            packages: Vec::new(),
+            truncated: false,
+            warning: Some(error),
+        },
+    }
+}
+
+fn parse_args() -> Result<Args, String> {
+    parse_args_from(env::args().skip(1))
+}
+
+fn parse_args_from<I>(arguments: I) -> Result<Args, String>
+where
+    I: IntoIterator<Item = String>,
+{
+    let mut include_packages = true;
+    let mut max_packages = DEFAULT_MAX_PACKAGES;
+    let mut args = arguments.into_iter();
+
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--help" | "-h" => {
+                println!(
+                    "Mendicant Bias Linux Agent {}\n\nUsage: mendicant-agent [--no-packages] [--max-packages N]\n\nOptions:\n  --no-packages      Skip installed package inventory\n  --max-packages N   Limit output to N package records\n  --help, -h         Show this help",
+                    SCHEMA_VERSION
+                );
+                std::process::exit(0);
+            }
+            "--no-packages" => include_packages = false,
+            "--max-packages" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "--max-packages requires a number".to_string())?;
+                max_packages = value
+                    .parse::<usize>()
+                    .map_err(|_| "--max-packages must be a positive integer".to_string())?;
+                if !(1..=DEFAULT_MAX_PACKAGES).contains(&max_packages) {
+                    return Err(format!(
+                        "--max-packages must be between 1 and {DEFAULT_MAX_PACKAGES}"
+                    ));
+                }
+            }
+            _ => return Err(format!("unknown argument: {arg}; use --help")),
+        }
+    }
+
+    Ok(Args {
+        include_packages,
+        max_packages,
+    })
+}
+
+fn collected_at_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn build_inventory(args: &Args) -> HostInventory {
+    let package_inventory = if args.include_packages {
+        collect_packages(args.max_packages)
+    } else {
+        PackageInventory {
+            manager: None,
+            count: 0,
+            packages: Vec::new(),
+            truncated: false,
+            warning: None,
+        }
+    };
+
+    HostInventory {
+        schema_version: SCHEMA_VERSION,
+        collected_at_unix: collected_at_unix(),
+        platform: env::consts::OS,
+        architecture: env::consts::ARCH,
+        os_pretty_name: read_pretty_name(),
+        kernel_release: read_kernel_release(),
+        collection_mode: "read-only-minimal",
+        package_inventory,
+    }
+}
+
+fn main() {
+    match parse_args() {
+        Ok(args) => match serde_json::to_string_pretty(&build_inventory(&args)) {
+            Ok(json) => println!("{json}"),
+            Err(error) => {
+                eprintln!("error: could not serialize inventory: {error}");
+                std::process::exit(1);
+            }
+        },
+        Err(error) => {
+            eprintln!("error: {error}");
+            std::process::exit(2);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_args_from, parse_dpkg_output, parse_rpm_output, PackageRecord};
+
+    #[test]
+    fn dpkg_parser_keeps_only_installed_packages() {
+        let sample = concat!(
+            "installed\tbash\t5.2.15-2+b2\tamd64\n",
+            "config-files\toldpkg\t1.0\tamd64\n",
+            "installed\tcoreutils\t9.1-1\tamd64\n"
+        );
+        let result = parse_dpkg_output(sample, 10);
+        assert_eq!(result.manager, Some("dpkg"));
+        assert_eq!(result.count, 2);
+        assert_eq!(result.packages[0].name, "bash");
+    }
+
+    #[test]
+    fn rpm_parser_obeys_package_limit() {
+        let sample = "bash\t5.2-1\tx86_64\ncoreutils\t9.1-1\tx86_64\n";
+        let result = parse_rpm_output(sample, 1);
+        assert_eq!(result.count, 1);
+        assert!(result.truncated);
+    }
+
+    #[test]
+    fn json_serialization_round_trips_control_characters() {
+        let original = "line one\nquote: \"slash: \\";
+        let encoded = serde_json::to_string(original).expect("serialize string");
+        let decoded: String = serde_json::from_str(&encoded).expect("parse string");
+        assert_eq!(decoded, original);
+    }
+
+    #[test]
+    fn dpkg_parser_marks_results_truncated_at_the_limit() {
+        let sample = "installed\tbash\t5.2\tamd64\ninstalled\tcoreutils\t9.1\tamd64\n";
+        let result = parse_dpkg_output(sample, 1);
+        assert_eq!(result.count, 1);
+        assert!(result.truncated);
+    }
+
+    #[test]
+    fn argument_parser_accepts_package_inventory_options() {
+        let args = parse_args_from([
+            "--no-packages".to_string(),
+            "--max-packages".to_string(),
+            "250".to_string(),
+        ])
+        .expect("arguments should be accepted");
+        assert!(!args.include_packages);
+        assert_eq!(args.max_packages, 250);
+    }
+
+    #[test]
+    fn argument_parser_rejects_zero_and_values_above_the_cap() {
+        let zero = parse_args_from(["--max-packages".to_string(), "0".to_string()]);
+        assert!(zero.is_err());
+
+        let too_many = parse_args_from([
+            "--max-packages".to_string(),
+            (super::DEFAULT_MAX_PACKAGES + 1).to_string(),
+        ]);
+        assert!(too_many.is_err());
+    }
+
+    #[test]
+    fn argument_parser_rejects_unknown_arguments() {
+        let result = parse_args_from(["--run-command".to_string()]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn package_record_serializes_to_inventory_field_names() {
+        let record = PackageRecord {
+            name: "bash".to_string(),
+            version: "5.2.15".to_string(),
+            architecture: "amd64".to_string(),
+        };
+        let value = serde_json::to_value(record).expect("serialize package record");
+        assert_eq!(value["name"], "bash");
+        assert_eq!(value["version"], "5.2.15");
+        assert_eq!(value["architecture"], "amd64");
+    }
+
+    // Regression: a hanging collector must not block past its deadline. Before
+    // the fix the reader thread was joined even after the timeout fired, so a
+    // child holding the pipe open kept the agent alive far beyond the limit.
+    #[test]
+    fn hanging_collector_is_abandoned_at_the_deadline() {
+        let started = std::time::Instant::now();
+        let result = super::run_read_only_command_with_timeout(
+            &["/bin/sleep"],
+            &["10"],
+            std::time::Duration::from_secs(1),
+        );
+        let elapsed = started.elapsed();
+        assert!(result.is_err(), "hanging command must report an error");
+        assert!(
+            elapsed < std::time::Duration::from_secs(4),
+            "collector must be abandoned near its timeout, took {elapsed:?}"
+        );
+    }
+
+    // Regression: a wrapper that exits immediately while a grandchild keeps the
+    // stdout pipe open. The wait for output must be bounded as well.
+    #[test]
+    fn inherited_stdout_holder_cannot_stall_the_collector() {
+        let started = std::time::Instant::now();
+        let result = super::run_read_only_command_with_timeout(
+            &["/bin/sh"],
+            &["-c", "sleep 10 >&1 & exit 0"],
+            std::time::Duration::from_secs(1),
+        );
+        let elapsed = started.elapsed();
+        assert!(result.is_err(), "stalled pipe must report an error");
+        assert!(
+            elapsed < std::time::Duration::from_secs(4),
+            "collector must not wait on inherited stdout, took {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn missing_binary_is_reported_as_unavailable() {
+        let result = super::run_read_only_command_with_timeout(
+            &["/nonexistent/definitely-not-here"],
+            &[],
+            std::time::Duration::from_millis(200),
+        );
+        assert!(matches!(result, Ok(None)));
+    }
+}

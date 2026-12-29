@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mendicant-bias:schema:finding:0.1.0",
+  "title": "Mendicant Bias Defensive Finding",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "finding_id",
+    "schema_version",
+    "created_at",
+    "updated_at",
+    "valid_until",
+    "sources",
+    "affected_products",
+    "applicability",
+    "confidence",
+    "recommendation",
+    "status"
+  ],
+  "properties": {
+    "finding_id": { "type": "string", "minLength": 8, "maxLength": 128 },
+    "schema_version": { "const": "0.1.0" },
+    "created_at": { "type": "string", "format": "date-time" },
+    "updated_at": { "type": "string", "format": "date-time" },
+    "valid_until": { "type": "string", "format": "date-time" },
+    "revoked_at": { "type": ["string", "null"], "format": "date-time" },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source_id", "url", "publisher"],
+        "properties": {
+          "source_id": { "type": "string", "minLength": 1 },
+          "url": { "type": "string", "format": "uri" },
+          "publisher": { "type": "string", "minLength": 1 },
+          "observed_at": { "type": "string", "format": "date-time" },
+          "content_digest": { "type": "string", "pattern": "^sha256:[a-fA-F0-9]{64}$" }
+        }
+      }
+    },
+    "identifiers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "value"],
+        "properties": {
+          "type": { "enum": ["CVE", "OSV", "GHSA", "vendor", "other"] },
+          "value": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "affected_products": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ecosystem", "name", "affected_versions"],
+        "properties": {
+          "ecosystem": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "purl": { "type": "string" },
+          "cpe": { "type": "string" },
+          "affected_versions": { "type": "array", "items": { "type": "string" } },
+          "fixed_versions": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "applicability": { "enum": ["affected", "not_affected", "unknown"] },
+    "confidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "rationale"],
+      "properties": {
+        "level": { "enum": ["low", "medium", "high"] },
+        "score": { "type": "number", "minimum": 0, "maximum": 1 },
+        "rationale": { "type": "string", "minLength": 1 }
+      }
+    },
+    "prioritization_signals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["signal", "value", "source_ref"],
+        "properties": {
+          "signal": { "enum": ["vendor_severity", "cvss", "known_exploitation", "asset_criticality", "exposure", "other"] },
+          "value": { "type": "string" },
+          "source_ref": { "type": "string" }
+        }
+      }
+    },
+    "recommendation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["class", "summary", "actions"],
+      "properties": {
+        "class": { "enum": ["informational", "detect", "harden", "upgrade", "mitigate"] },
+        "summary": { "type": "string", "minLength": 1 },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "description"],
+            "properties": {
+              "type": { "enum": ["manual_guidance", "package_update_recommendation", "configuration_check"] },
+              "description": { "type": "string", "minLength": 1 },
+              "requires_operator_approval": { "type": "boolean", "default": true }
+            }
+          }
+        }
+      }
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": { "enum": ["not_tested", "passed", "failed", "inconclusive"] },
+        "recipe_id": { "type": "string" },
+        "environment_digest": { "type": "string" },
+        "tested_at": { "type": "string", "format": "date-time" },
+        "limitations": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "review": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["reviewer_id", "decision", "reviewed_at"],
+        "properties": {
+          "reviewer_id": { "type": "string" },
+          "decision": { "enum": ["approve", "reject", "request_changes"] },
+          "reviewed_at": { "type": "string", "format": "date-time" },
+          "notes_digest": { "type": "string" }
+        }
+      }
+    },
+    "signatures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["identity", "artifact_digest", "bundle_ref"],
+        "properties": {
+          "identity": { "type": "string" },
+          "artifact_digest": { "type": "string", "pattern": "^sha256:[a-fA-F0-9]{64}$" },
+          "bundle_ref": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "status": { "enum": ["draft", "under_review", "published", "revoked", "superseded"] }
+  }
+}

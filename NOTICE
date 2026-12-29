@@ -1,0 +1,32 @@
+Mendicant Bias
+Copyright 2026 The Mendicant Bias contributors
+
+This product is licensed under the Apache License, Version 2.0. See LICENSE.
+
+Third-party components
+----------------------
+
+The Linux agent links the following crates from crates.io. Their license texts
+are distributed with the crates themselves and are not vendored here.
+
+  serde, serde_core, serde_derive   MIT OR Apache-2.0
+  serde_json                        MIT OR Apache-2.0
+  itoa                              MIT OR Apache-2.0
+  memchr                            Unlicense OR MIT
+  proc-macro2, quote, syn,
+  unicode-ident                     MIT OR Apache-2.0
+  zmij                              MIT
+
+The exact resolved versions and checksums are recorded in Cargo.lock.
+
+The CI workflow uses the official GitHub actions `actions/checkout`,
+`actions/setup-python` and `dtolnay/rust-toolchain`. They are not part of the
+distributed software.
+
+Naming
+------
+
+"Mendicant Bias" is also the name of a fictional artificial intelligence in the
+Halo universe. This project is not affiliated with, endorsed by, or sponsored by
+Microsoft, Xbox, or the Halo franchise. The name is used as a working title at
+the project owner's direction.
