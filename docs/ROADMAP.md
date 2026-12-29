@@ -36,6 +36,8 @@ The roadmap is milestone-based. Dates should be committed only after maintainers
 
 ## Phase 2 — Vulnerability matching
 
+**Specification: [PHASE_2_SPEC.md](PHASE_2_SPEC.md). Nothing in this phase is implemented and it is not approved to start.**
+
 **Deliverables**
 - OSV ingestion/query adapter.
 - CISA KEV enrichment adapter.

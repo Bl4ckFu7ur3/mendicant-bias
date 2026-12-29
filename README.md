@@ -34,6 +34,7 @@ It is **not** intended to scan third-party systems, deploy exploit code, provide
 - [Architecture](docs/ARCHITECTURE.md)
 - [Threat model](docs/THREAT_MODEL.md)
 - [Roadmap](docs/ROADMAP.md)
+- [Phase 2 specification — OSV/KEV matching](docs/PHASE_2_SPEC.md)
 - [Architecture decisions](docs/DECISIONS.md)
 - [Data handling and privacy](docs/PRIVACY.md)
 - [GitHub upload guide](docs/UPLOAD_GUIDE.md)
