@@ -36,7 +36,8 @@ solche gekennzeichnet und dürfen nicht als umgesetzter Funktionsstand gelesen w
 |---|---|
 | [PHASE_1_VALIDATION.md](PHASE_1_VALIDATION.md) | Prüfmatrix, Befunde, Regressionstests, offene Punkte |
 | [CROSS_DISTRO_RESULTS.md](CROSS_DISTRO_RESULTS.md) | Echte Debian-/Ubuntu-/Rocky-Binaries, 22 Prüfungen, Grenzen |
-| [AUDIT_HANDOFF.md](AUDIT_HANDOFF.md) | Audit-Bericht an den Partner-Agenten: Diskrepanzen, Fallen, offene Punkte |
+| [AUDIT_HANDOFF.md](AUDIT_HANDOFF.md) | Audit-Bericht an den Partner-Agenten (Phase 2): Diskrepanzen, Fallen, offene Punkte |
+| [PHASE_3_HANDOFF.md](PHASE_3_HANDOFF.md) | Statusbericht an den Partner-Agenten: ADRs, Backend-Schnitt, Bitte um Rückmeldung |
 | [PHASE_2_RELEASE_GATES.md](PHASE_2_RELEASE_GATES.md) | Vier Freigabestufen, Kriterien und ihr Status |
 | [RPM_ECOSYSTEM_VALIDATION.md](RPM_ECOSYSTEM_VALIDATION.md) | Rocky-9-Paketmatrix gegen OSV, Epoch-Befund, Entscheidung |
 | [UBUNTU_SOURCE_MAPPING.md](UBUNTU_SOURCE_MAPPING.md) | Binary-to-Source-Bewertung, gemessene Grenzen |
