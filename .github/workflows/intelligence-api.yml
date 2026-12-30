@@ -1,0 +1,80 @@
+name: Intelligence API
+
+# Separate workflow: the backend is its own crate with its own dependency set.
+# The endpoint agent job stays untouched, so a backend change cannot break the
+# Phase 2 pipeline and vice versa.
+
+on:
+  push:
+    paths:
+      - "services/intelligence-api/**"
+      - "migrations/**"
+      - "tests/isolation_probe.sql"
+      - "tests/setup_probe_role.sql"
+      - ".github/workflows/intelligence-api.yml"
+  pull_request:
+    paths:
+      - "services/intelligence-api/**"
+      - "migrations/**"
+      - "tests/isolation_probe.sql"
+      - "tests/setup_probe_role.sql"
+      - ".github/workflows/intelligence-api.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: backend checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: mendicant
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CARGO_TERM_COLOR: always
+      MB_DATABASE_URL: "host=localhost port=5432 user=postgres password=postgres dbname=mendicant"
+      MB_OWNER_DATABASE_URL: "host=localhost port=5432 user=postgres password=postgres dbname=mendicant"
+      MB_TEST_DATABASE_URL: "host=localhost port=5432 user=mb_probe password=probe dbname=mendicant"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Check formatting
+        working-directory: services/intelligence-api
+        run: cargo fmt --all -- --check
+
+      - name: Test
+        working-directory: services/intelligence-api
+        run: cargo test
+
+      - name: Clippy
+        working-directory: services/intelligence-api
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Apply migrations as the schema owner
+        working-directory: services/intelligence-api
+        run: cargo run --bin migrate -- ../../migrations
+
+      - name: Create the non-superuser probe role
+        run: psql "$MB_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/setup_probe_role.sql
+
+      - name: Tenant isolation against a real database
+        working-directory: services/intelligence-api
+        run: cargo test --test tenant_isolation -- --nocapture
+
+      - name: SQL isolation probe
+        run: psql "$MB_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/isolation_probe.sql

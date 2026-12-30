@@ -1,0 +1,33 @@
+[package]
+name = "mendicant-intelligence-api"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+license = "Apache-2.0"
+publish = false
+description = "Phase 3 intelligence network MVP: data model, tenant isolation and intake foundation"
+
+# Deliberately a separate crate, not a workspace member: the endpoint agent stays
+# small, its dependency set stays audited, and its build time does not grow with
+# the backend. CI builds both independently.
+[lib]
+name = "intelligence_api"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+tokio-postgres = { version = "0.7", features = ["with-uuid-1", "with-serde_json-1", "with-chrono-0_4"] }
+deadpool-postgres = "0.14"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+sha2 = "0.11"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+
+# Independent of the repository workspace on purpose: the endpoint agent keeps
+# its own dependency set and build time. CI builds both separately.
+[workspace]
