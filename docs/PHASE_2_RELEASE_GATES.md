@@ -39,7 +39,7 @@ werden dürfen. Jede hat eigene Kriterien.
 |---|---|---|
 | Tests auf **installierten** Debian-/Ubuntu-/Rocky-Systemen | ⛔ offen | kein root, keine VM, kein Container-Runtime auf dieser Maschine (`docs/INSTALLED_DISTRO_VALIDATION.md`) |
 | SELinux/AppArmor im enforcing mode | ⛔ offen | kein LSM im Namespace aktiv |
-| unabhängiges Review | ⚠️ teilweise | Agenten-Review liegt vor (`docs/INDEPENDENT_REVIEW.md`); **menschliches Review fehlt** |
+| unabhängiges Review | ⚠️ teilweise | Agenten-Review liegt vor (`docs/REVIEW_REPORT.md`, 12 Befunde, 11 behoben/dokumentiert); **menschliches Review fehlt** |
 | Vertragstest gegen Live-API in CI | ⛔ bewusst nicht | CI soll nicht von externen Diensten abhängen |
 
 **Konsequenz:** Der Agent darf auf eigenen Testsystemen benutzt werden, aber die

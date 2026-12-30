@@ -528,6 +528,11 @@ fn run_vuln_check(arguments: Vec<String>) -> i32 {
         }
     }
 
+    if options.refresh && !options.online {
+        eprintln!("error: --refresh requires --online (an offline run has nothing to refresh)");
+        return 2;
+    }
+
     let inventory = collect_inventory(max_packages);
     let packages: Vec<pipeline::PackageRef> = inventory
         .packages
@@ -545,7 +550,9 @@ fn run_vuln_check(arguments: Vec<String>) -> i32 {
     let transport = http::HttpsTransport::new();
     let client = osv::OsvClient::new(transport, pipeline::OSV_BASE_URL);
 
-    let outcome = pipeline::run(
+    let inventory_warning = inventory.warning.clone();
+    let inventory_truncated = inventory.truncated;
+    let mut outcome = pipeline::run(
         &cache,
         &client,
         &packages,
@@ -553,6 +560,12 @@ fn run_vuln_check(arguments: Vec<String>) -> i32 {
         manager,
         &options,
         cache::now_unix(),
+    );
+    // A failing collector must not look like a clean result.
+    pipeline::apply_inventory_status(
+        &mut outcome.report,
+        inventory_warning.as_deref(),
+        inventory_truncated,
     );
 
     if let Some(preview) = outcome.preview {
@@ -590,7 +603,12 @@ fn run_vuln_check(arguments: Vec<String>) -> i32 {
     match serde_json::to_string_pretty(report) {
         Ok(json) => {
             println!("{json}");
-            0
+            if report.inventory_warning.is_some() {
+                // documented in --help: 4 = the inventory could not be read
+                4
+            } else {
+                0
+            }
         }
         Err(error) => {
             eprintln!("error: could not serialize report: {error}");

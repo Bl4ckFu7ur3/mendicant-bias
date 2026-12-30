@@ -47,5 +47,7 @@
       "source": "none",
       "rationale": "distribution 'arch' is not on the released ecosystem allowlist"
     }
-  ]
+  ],
+  "inventory_truncated": false,
+  "kev_stale": false
 }

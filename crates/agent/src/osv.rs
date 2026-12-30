@@ -306,8 +306,17 @@ impl<T: HttpTransport> OsvClient<T> {
     pub fn fetch_vulnerability(&self, id: &str) -> Result<Vulnerability, OsvError> {
         let url = format!("{}/v1/vulns/{}", self.base_url.trim_end_matches('/'), id);
         let response = self.with_retries(|| self.transport.get(&url))?;
-        serde_json::from_str(&response)
-            .map_err(|error| OsvError::InvalidResponse(format!("vulnerability JSON: {error}")))
+        let vulnerability: Vulnerability = serde_json::from_str(&response)
+            .map_err(|error| OsvError::InvalidResponse(format!("vulnerability JSON: {error}")))?;
+        // The id comes from a previous response; a record that claims a
+        // different id must not be cached or evaluated under this one.
+        if vulnerability.id != id {
+            return Err(OsvError::InvalidResponse(format!(
+                "requested {id}, received {}",
+                vulnerability.id
+            )));
+        }
+        Ok(vulnerability)
     }
 
     fn with_retries<F>(&self, mut operation: F) -> Result<String, OsvError>

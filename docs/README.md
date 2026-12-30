@@ -36,6 +36,7 @@ solche gekennzeichnet und dürfen nicht als umgesetzter Funktionsstand gelesen w
 | [RPM_ECOSYSTEM_VALIDATION.md](RPM_ECOSYSTEM_VALIDATION.md) | Rocky-9-Paketmatrix gegen OSV, Epoch-Befund, Entscheidung |
 | [UBUNTU_SOURCE_MAPPING.md](UBUNTU_SOURCE_MAPPING.md) | Binary-to-Source-Bewertung, gemessene Grenzen |
 | [INSTALLED_DISTRO_VALIDATION.md](INSTALLED_DISTRO_VALIDATION.md) | Warum keine echten installierten Systeme getestet wurden |
+| [REVIEW_REPORT.md](REVIEW_REPORT.md) | Unabhängiges Agenten-Review: 12 Befunde, Behandlung, Grenzen |
 | [RELEASE_STATUS.md](RELEASE_STATUS.md) | Entwicklungsstand, was fehlt |
 | [PUBLICATION_CHECKLIST.md](PUBLICATION_CHECKLIST.md) | Veröffentlichungs-Checkliste |
 | [UPLOAD_GUIDE.md](UPLOAD_GUIDE.md) | Wie das Repository geprüft und veröffentlicht wird |

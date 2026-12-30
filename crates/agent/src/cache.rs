@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -110,7 +111,14 @@ impl Cache {
         let parent = path
             .parent()
             .ok_or_else(|| CacheError::Io("record path has no parent".to_string()))?;
-        fs::create_dir_all(parent).map_err(|error| CacheError::Io(error.to_string()))?;
+        // 0700/0600: cache entries carry package names and versions in the
+        // index, and a world-readable file would leak the installed software of
+        // the user to every local account.
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)
+            .map_err(|error| CacheError::Io(error.to_string()))?;
         let temp = parent.join(format!(
             ".{}.tmp-{}",
             path.file_name()
@@ -119,8 +127,13 @@ impl Cache {
             std::process::id()
         ));
         {
-            let mut handle =
-                fs::File::create(&temp).map_err(|error| CacheError::Io(error.to_string()))?;
+            let mut handle = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&temp)
+                .map_err(|error| CacheError::Io(error.to_string()))?;
             handle
                 .write_all(contents)
                 .map_err(|error| CacheError::Io(error.to_string()))?;
@@ -133,10 +146,16 @@ impl Cache {
     }
 
     fn record_path(&self, dir: PathBuf, key: &str, now: u64) -> PathBuf {
-        // the timestamp in the file name keeps older revisions side by side, so
-        // a refresh never destroys the last known good copy before the new one
-        // is verified
-        dir.join(format!("{}-{now}.json", sanitize(key)))
+        // The file name is the SHA-256 of the key, not the key itself: index
+        // entries are keyed by "ecosystem::package::version", and a readable
+        // file name would expose the installed software to anyone who can list
+        // the directory. Hashing also removes sanitize() collisions
+        // ("RHSA-2026:1" vs "RHSA-2026_1") and the prefix ambiguity between
+        // "CVE-2024-1234" and "CVE-2024-1234-1".
+        //
+        // The timestamp keeps older revisions side by side, so a refresh never
+        // destroys the last known good copy before the new one is verified.
+        dir.join(format!("{}-{now}.json", record_key(key)))
     }
 
     pub fn store_vulnerability(
@@ -220,14 +239,19 @@ impl Cache {
         key: &str,
     ) -> Result<Option<(String, Manifest)>, CacheError> {
         let dir = self.root.join(subdir);
-        let prefix = format!("{}-", sanitize(key));
+        let digest = record_key(key);
+        let prefix = format!("{digest}-");
         let entries = match fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(CacheError::Io(error.to_string())),
         };
 
-        let mut candidates: Vec<PathBuf> = Vec::new();
+        // Select by timestamp, not by file-name order: "…-999.json" sorts after
+        // "…-1000.json" lexicographically, which silently returned the older
+        // record. The stem must match the sanitized key plus "-<u64>" exactly, so
+        // key "CVE-2024-1234" cannot pick up a record for "CVE-2024-1234-1".
+        let mut newest: Option<(u64, PathBuf)> = None;
         for entry in entries {
             let entry = entry.map_err(|error| CacheError::Io(error.to_string()))?;
             let name = entry.file_name();
@@ -238,11 +262,26 @@ impl Cache {
             {
                 continue;
             }
-            candidates.push(entry.path());
+            let stem = name.trim_end_matches(".json");
+            let Some((stored_key, stamp)) = stem.rsplit_once('-') else {
+                continue;
+            };
+            if stored_key != digest {
+                continue;
+            }
+            let Ok(stamp) = stamp.parse::<u64>() else {
+                continue;
+            };
+            if newest
+                .as_ref()
+                .map(|(current, _)| stamp > *current)
+                .unwrap_or(true)
+            {
+                newest = Some((stamp, entry.path()));
+            }
         }
-        candidates.sort();
 
-        let Some(path) = candidates.pop() else {
+        let Some((_, path)) = newest else {
             return Ok(None);
         };
         let body = fs::read_to_string(&path).map_err(|error| CacheError::Io(error.to_string()))?;
@@ -275,20 +314,9 @@ impl Cache {
     }
 }
 
-fn sanitize(key: &str) -> String {
-    key.chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric()
-                || character == '-'
-                || character == '_'
-                || character == '.'
-            {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect()
+/// Stable, opaque file-name stem for a cache key.
+fn record_key(key: &str) -> String {
+    sha256_hex(key.as_bytes())
 }
 
 #[cfg(test)]
@@ -382,17 +410,67 @@ mod tests {
         assert_eq!(manifest.age_seconds(1_500), 500);
     }
 
+    // The newest record must be chosen by timestamp, not by file-name order:
+    // "…-999.json" sorts after "…-1000.json" lexicographically.
+    #[test]
+    fn newest_record_is_chosen_by_timestamp() {
+        let cache = temp_cache("order");
+        cache
+            .store_record("osv", "OSV-1", None, "old", 999)
+            .unwrap();
+        cache
+            .store_record("osv", "OSV-1", None, "new", 1000)
+            .unwrap();
+        let (body, manifest) = cache.load_latest("osv", "OSV-1").unwrap().unwrap();
+        assert_eq!(manifest.fetched_at_unix, 1000);
+        assert_eq!(body, "new");
+    }
+
+    // A key that is a prefix of another key must not pick up the other record.
+    #[test]
+    fn keys_do_not_collide_by_prefix() {
+        let cache = temp_cache("prefix");
+        cache
+            .store_record("osv", "CVE-2024-1234-1", None, "other", 10)
+            .unwrap();
+        cache
+            .store_record("osv", "CVE-2024-1234", None, "mine", 20)
+            .unwrap();
+        let (body, _) = cache.load_latest("osv", "CVE-2024-1234").unwrap().unwrap();
+        assert_eq!(body, "mine");
+    }
+
+    // Index entries carry package names and versions; the file name must not.
+    #[test]
+    fn cache_file_names_do_not_reveal_the_key() {
+        let root =
+            std::env::temp_dir().join(format!("mendicant-cache-opaque-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let cache = Cache::new(&root);
+        cache
+            .store_record("index", "Debian:12::bash::5.2.15-2+b2", None, "[]", 7)
+            .unwrap();
+        let names: Vec<String> = fs::read_dir(root.join("index"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .collect();
+        assert!(!names.is_empty(), "cache entry written");
+        assert!(
+            names
+                .iter()
+                .all(|name| !name.contains("bash") && !name.contains("Debian")),
+            "file names leak the package: {names:?}"
+        );
+    }
+
     #[test]
     fn newer_record_wins_and_old_one_is_kept() {
         let cache = temp_cache("versions");
-        cache
-            .store_vulnerability("OSV-X", "u", r#"{"v":1}"#, 100)
-            .unwrap();
-        cache
-            .store_vulnerability("OSV-X", "u", r#"{"v":2}"#, 200)
-            .unwrap();
+        cache.store_vulnerability("OSV-X", "u", "v1", 100).unwrap();
+        cache.store_vulnerability("OSV-X", "u", "v2", 200).unwrap();
         let (body, manifest) = cache.load_latest("osv", "OSV-X").unwrap().unwrap();
-        assert_eq!(body, r#"{"v":2}"#);
+        assert_eq!(body, "v2");
         assert_eq!(manifest.fetched_at_unix, 200);
         let count = std::fs::read_dir(entry_dir(&cache.vuln_dir()))
             .unwrap()
