@@ -80,3 +80,6 @@ jobs:
 
       - name: SQL isolation probe
         run: psql "$MB_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/isolation_probe.sql
+
+      - name: Slice C invariants (consent history, enrollment, tenant FK, RLS)
+        run: psql "$MB_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/slice_c_probe.sql

@@ -29,7 +29,11 @@ ALTER TABLE tenant_data.incident_report
     ALTER COLUMN summary SET NOT NULL,
     ALTER COLUMN client_event_id SET NOT NULL,
     ALTER COLUMN consent_version SET NOT NULL,
-    ADD CONSTRAINT incident_summary_bounded CHECK (length(summary) BETWEEN 1 AND 2000),
+    -- NOT VALID: existing rows predate the column and cannot satisfy the bound.
+    -- 0003_legacy_repair.sql repairs them and validates the constraint. Adding it
+    -- as VALID here aborts the whole migration on any database that already holds
+    -- incident rows - reproduced against a seeded database.
+    ADD CONSTRAINT incident_summary_bounded CHECK (length(summary) BETWEEN 1 AND 2000) NOT VALID,
     ADD CONSTRAINT incident_client_event_id_bounded
         CHECK (char_length(client_event_id) BETWEEN 16 AND 128),
     ADD CONSTRAINT incident_consent_version_positive CHECK (consent_version >= 1);
