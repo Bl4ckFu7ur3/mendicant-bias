@@ -56,6 +56,9 @@ fn read_body(mut response: ureq::Body) -> Result<String, TransportError> {
 impl HttpTransport for HttpsTransport {
     fn post_json(&self, url: &str, body: &str) -> Result<String, TransportError> {
         let agent: ureq::Agent = ureq::Agent::config_builder()
+            // Do not follow redirects: a compromised endpoint could redirect the
+            // batch POST (307/308 keeps the body) to another host.
+            .max_redirects(0)
             .timeout_connect(Some(std::time::Duration::from_secs(
                 CONNECT_TIMEOUT_SECONDS,
             )))
@@ -73,6 +76,9 @@ impl HttpTransport for HttpsTransport {
 
     fn get(&self, url: &str) -> Result<String, TransportError> {
         let agent: ureq::Agent = ureq::Agent::config_builder()
+            // Do not follow redirects: a compromised endpoint could redirect the
+            // batch POST (307/308 keeps the body) to another host.
+            .max_redirects(0)
             .timeout_connect(Some(std::time::Duration::from_secs(
                 CONNECT_TIMEOUT_SECONDS,
             )))

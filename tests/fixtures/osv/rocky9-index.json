@@ -1,0 +1,36 @@
+{
+  "dbus-libs": [
+    "RLSA-2026:113916"
+  ],
+  "glibc": [
+    "RLSA-2026:115930"
+  ],
+  "glibc-common": [
+    "RLSA-2026:115930"
+  ],
+  "libcurl": [
+    "RLSA-2026:100686"
+  ],
+  "libmodulemd": [
+    "RLSA-2026:106120"
+  ],
+  "libxml2": [
+    "RLSA-2026:117416"
+  ],
+  "libzstd": [
+    "RLSA-2026:109348"
+  ],
+  "rpm": [
+    "RLSA-2026:111400"
+  ],
+  "rpm-libs": [
+    "RLSA-2026:111400"
+  ],
+  "sqlite-libs": [
+    "RLSA-2026:104830",
+    "RLSA-2026:120656"
+  ],
+  "zstd": [
+    "RLSA-2026:109348"
+  ]
+}

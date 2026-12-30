@@ -1,0 +1,560 @@
+{
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "libzstd"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "libzstd-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "libzstd-devel"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "zstd"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "zstd-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "zstd-debugsource"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "libzstd"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "libzstd-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "libzstd-devel"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "zstd-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "zstd-debugsource"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "libzstd"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "libzstd-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "libzstd-devel"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "zstd"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "zstd-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "zstd-debugsource"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "libzstd"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "libzstd-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "libzstd-devel"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "zstd"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "zstd-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "zstd-debugsource"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "libzstd"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "libzstd-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "libzstd-devel"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "zstd"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "zstd-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "zstd-debugsource"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "0:1.5.5-1.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    }
+  ],
+  "aliases": [],
+  "id": "RLSA-2026:109348",
+  "modified": "2026-12-08T18:30:04.514261966Z",
+  "summary": "Important: zstd security update",
+  "withdrawn": null
+}

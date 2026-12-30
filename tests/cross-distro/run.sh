@@ -145,6 +145,11 @@ rpm_cases() {
   assert "rocky: os name" "$WORK/r1.json" "d['os_pretty_name']=='Rocky Linux 9.5 (Blue Onyx)'"
   assert "rocky: version-release kept" "$WORK/r1.json" \
     "all('-' in p['version'] for p in pi['packages'] if p['version'])"
+  # Regression: the epoch must survive into the inventory. dbus-libs and
+  # gdbm-libs in this database carry epoch 1; without it the OSV comparison
+  # treats "1.12.20-10.el9" as epoch 0 and misjudges every range.
+  assert "rocky: epoch preserved (dbus-libs 1:)" "$WORK/r1.json" \
+    "any(p['version'].startswith('1:') for p in pi['packages'])"
   schema_ok "R1" "$WORK/r1.json"
 
   echo "### R2 Rocky Linux 9 with --max-packages 10"

@@ -32,6 +32,11 @@ solche gekennzeichnet und dürfen nicht als umgesetzter Funktionsstand gelesen w
 | [PHASE_1_VALIDATION.md](PHASE_1_VALIDATION.md) | Prüfmatrix, Befunde, Regressionstests, offene Punkte |
 | [CROSS_DISTRO_RESULTS.md](CROSS_DISTRO_RESULTS.md) | Echte Debian-/Ubuntu-/Rocky-Binaries, 22 Prüfungen, Grenzen |
 | [AUDIT_HANDOFF.md](AUDIT_HANDOFF.md) | Audit-Bericht an den Partner-Agenten: Diskrepanzen, Fallen, offene Punkte |
+| [PHASE_2_RELEASE_GATES.md](PHASE_2_RELEASE_GATES.md) | Vier Freigabestufen, Kriterien und ihr Status |
+| [RPM_ECOSYSTEM_VALIDATION.md](RPM_ECOSYSTEM_VALIDATION.md) | Rocky-9-Paketmatrix gegen OSV, Epoch-Befund, Entscheidung |
+| [UBUNTU_SOURCE_MAPPING.md](UBUNTU_SOURCE_MAPPING.md) | Binary-to-Source-Bewertung, gemessene Grenzen |
+| [INSTALLED_DISTRO_VALIDATION.md](INSTALLED_DISTRO_VALIDATION.md) | Warum keine echten installierten Systeme getestet wurden |
+| [REVIEW_REPORT.md](REVIEW_REPORT.md) | Unabhängiges Agenten-Review: 12 Befunde, Behandlung, Grenzen |
 | [RELEASE_STATUS.md](RELEASE_STATUS.md) | Entwicklungsstand, was fehlt |
 | [PUBLICATION_CHECKLIST.md](PUBLICATION_CHECKLIST.md) | Veröffentlichungs-Checkliste |
 | [UPLOAD_GUIDE.md](UPLOAD_GUIDE.md) | Wie das Repository geprüft und veröffentlicht wird |
@@ -44,6 +49,12 @@ solche gekennzeichnet und dürfen nicht als umgesetzter Funktionsstand gelesen w
 | [PHASE_2_SPEC.md](PHASE_2_SPEC.md) | Spezifikation, Testplan T-01…T-16, OSV-Vertrag, Stale-Regeln, aufgelöste offene Fragen | verbindlich |
 | [PHASE_2_DECISIONS.md](PHASE_2_DECISIONS.md) | Entscheidungsprotokoll zu Quellen, Mapping, Cache, Zuständen, Datenschutz, Signierung | verbindlich |
 | [PHASE_2_EXECUTION_PLAN.md](PHASE_2_EXECUTION_PLAN.md) | Schrittfolge und Abnahmekriterien der Implementierung | verbindlich |
+
+## Phase 3 — Intelligence Network
+
+| Dokument | Inhalt | Status |
+|---|---|---|
+| [PHASE_3_ARCHITECTURE.md](PHASE_3_ARCHITECTURE.md) | Backend, Incident Intake, Research-Rollen, Signaturverteilung, Frontend, Geschäftsmodell | Spezifikation, kein Code |
 | [PHASE_2_IMPLEMENTATION.md](PHASE_2_IMPLEMENTATION.md) | Was implementiert ist, Teststatus T-01…T-16, Grenzen | umgesetzt, nicht freigegeben |
 
 ## Grenze

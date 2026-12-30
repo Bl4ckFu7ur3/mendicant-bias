@@ -5,17 +5,43 @@
   "description": "Result of matching a local package inventory against OSV advisories and CISA KEV. Pre-alpha format, version 1.0.0.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "generated_at_unix", "mode", "summary", "findings"],
+  "required": [
+    "schema_version",
+    "generated_at_unix",
+    "mode",
+    "inventory_truncated",
+    "summary",
+    "findings"
+  ],
   "properties": {
-    "schema_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
-    "generated_at_unix": { "type": "integer", "minimum": 0 },
-    "mode": { "type": "string", "enum": ["offline", "online"] },
-    "distribution": { "type": "string" },
-    "ecosystem": { "type": "string" },
+    "schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "generated_at_unix": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "offline",
+        "online"
+      ]
+    },
+    "distribution": {
+      "type": "string"
+    },
+    "ecosystem": {
+      "type": "string"
+    },
     "mapping_issue": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["code", "detail"],
+      "required": [
+        "code",
+        "detail"
+      ],
       "properties": {
         "code": {
           "type": "string",
@@ -26,23 +52,58 @@
             "package_manager_not_supported"
           ]
         },
-        "detail": { "type": "string" }
+        "detail": {
+          "type": "string"
+        }
       }
     },
-    "kev_catalog_version": { "type": "string" },
-    "kev_catalog_released_at": { "type": "string" },
+    "kev_catalog_version": {
+      "type": "string"
+    },
+    "kev_catalog_released_at": {
+      "type": "string"
+    },
     "summary": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["packages_checked", "advisories_considered", "affected", "not_affected", "no_known_match", "unknown", "stale"],
+      "required": [
+        "packages_checked",
+        "advisories_considered",
+        "affected",
+        "not_affected",
+        "no_known_match",
+        "unknown",
+        "stale"
+      ],
       "properties": {
-        "packages_checked": { "type": "integer", "minimum": 0 },
-        "advisories_considered": { "type": "integer", "minimum": 0 },
-        "affected": { "type": "integer", "minimum": 0 },
-        "not_affected": { "type": "integer", "minimum": 0 },
-        "no_known_match": { "type": "integer", "minimum": 0 },
-        "unknown": { "type": "integer", "minimum": 0 },
-        "stale": { "type": "integer", "minimum": 0 }
+        "packages_checked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "advisories_considered": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "affected": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_affected": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "no_known_match": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stale": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
     "findings": {
@@ -66,30 +127,95 @@
           "rationale"
         ],
         "properties": {
-          "finding_id": { "type": "string", "minLength": 1 },
-          "package": { "type": "string", "minLength": 1 },
-          "installed_version": { "type": "string", "minLength": 1 },
-          "architecture": { "type": "string" },
-          "ecosystem": { "type": "string" },
+          "finding_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "package": {
+            "type": "string",
+            "minLength": 1
+          },
+          "installed_version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "architecture": {
+            "type": "string"
+          },
+          "ecosystem": {
+            "type": "string"
+          },
           "applicability": {
             "type": "string",
-            "enum": ["affected", "not_affected", "no_known_match", "unknown"]
+            "enum": [
+              "affected",
+              "not_affected",
+              "no_known_match",
+              "unknown"
+            ]
           },
-          "reason": { "type": "string", "minLength": 1 },
-          "osv_id": { "type": "string" },
-          "aliases": { "type": "array", "items": { "type": "string" } },
-          "fixed_versions": { "type": "array", "items": { "type": "string" } },
-          "known_exploitation": { "type": "boolean" },
-          "kev_due_date": { "type": "string" },
-          "kev_vendor_product": { "type": "string" },
-          "kev_known_ransomware": { "type": "boolean" },
-          "stale": { "type": "boolean" },
-          "data_age_seconds": { "type": "integer", "minimum": 0 },
-          "confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-          "source": { "type": "string" },
-          "rationale": { "type": "string", "minLength": 1 }
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "osv_id": {
+            "type": "string"
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fixed_versions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "known_exploitation": {
+            "type": "boolean"
+          },
+          "kev_due_date": {
+            "type": "string"
+          },
+          "kev_vendor_product": {
+            "type": "string"
+          },
+          "kev_known_ransomware": {
+            "type": "boolean"
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "data_age_seconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0.0,
+            "maximum": 1.0
+          },
+          "source": {
+            "type": "string"
+          },
+          "rationale": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
+    },
+    "inventory_warning": {
+      "type": "string",
+      "minLength": 1
+    },
+    "inventory_truncated": {
+      "type": "boolean"
+    },
+    "kev_stale": {
+      "type": "boolean"
     }
   }
 }

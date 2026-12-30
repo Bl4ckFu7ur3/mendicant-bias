@@ -71,6 +71,12 @@ pub struct VulnReport {
     pub schema_version: String,
     pub generated_at_unix: u64,
     pub mode: String,
+    /// Set when the package collector itself reported a problem. Any verdict
+    /// derived from an incomplete or unavailable inventory is `unknown`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inventory_warning: Option<String>,
+    /// True when the inventory was cut off by --max-packages.
+    pub inventory_truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub distribution: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -81,6 +87,9 @@ pub struct VulnReport {
     pub kev_catalog_version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kev_catalog_released_at: Option<String>,
+    /// True when the KEV catalogue used for enrichment is older than the
+    /// freshness limit; exploitation flags may then be outdated.
+    pub kev_stale: bool,
     pub summary: Summary,
     pub findings: Vec<Finding>,
 }
@@ -156,8 +165,8 @@ pub fn evaluate(
 
     let compare = comparator(ecosystem);
     let mut fixed_versions = Vec::new();
-    let mut saw_a_range = false;
     let mut undecidable = false;
+    let mut block_without_data = false;
 
     for affected in relevant {
         // Ranges first: they carry the machine-readable introduced/fixed pairs
@@ -165,12 +174,19 @@ pub fn evaluate(
         // can lag behind a fix, so using it first produced "affected" verdicts
         // for versions a range already considered fixed (found against the live
         // API with Debian bookworm data).
+        //
+        // The flags are per block. An earlier version shared them across all
+        // `affected` blocks, so a record that mixes one block with ranges and
+        // another with only `versions` skipped the version list of the second
+        // block — the verdict then depended on the JSON order and could report
+        // `not_affected` for a version the advisory explicitly lists.
+        let mut block_has_range = false;
         for range in &affected.ranges {
             if range.events.is_empty() {
                 // a range without events states nothing about versions
                 continue;
             }
-            saw_a_range = true;
+            block_has_range = true;
             for event in &range.events {
                 if let Some(fixed) = &event.fixed {
                     fixed_versions.push(fixed.clone());
@@ -189,20 +205,23 @@ pub fn evaluate(
             }
         }
 
-        // Only when an advisory has no usable range at all, fall back to the
-        // explicit version list.
-        if !saw_a_range && !affected.versions.is_empty() {
-            saw_a_range = true;
-            if affected
-                .versions
-                .iter()
-                .any(|entry| entry == installed_version)
-            {
-                return (
-                    Applicability::Affected,
-                    "version_listed".to_string(),
-                    fixed_versions,
-                );
+        // Only when *this* block has no usable range, fall back to its explicit
+        // version list.
+        if !block_has_range {
+            if affected.versions.is_empty() {
+                block_without_data = true;
+            } else {
+                if affected
+                    .versions
+                    .iter()
+                    .any(|entry| entry == installed_version)
+                {
+                    return (
+                        Applicability::Affected,
+                        "version_listed".to_string(),
+                        fixed_versions,
+                    );
+                }
             }
         }
     }
@@ -215,10 +234,12 @@ pub fn evaluate(
         );
     }
 
-    if !saw_a_range {
+    if block_without_data {
+        // one block said nothing at all: the record as a whole cannot support a
+        // "not affected" claim
         return (
             Applicability::Unknown,
-            "advisory_has_no_version_data".to_string(),
+            "advisory_block_without_version_data".to_string(),
             fixed_versions,
         );
     }
@@ -414,7 +435,8 @@ mod tests {
         let advisory = vulnerability(Vec::new(), false);
         let (state, reason, _) = evaluate("bash", "1.0", "Debian:12", &advisory);
         assert_eq!(state, Applicability::Unknown);
-        assert_eq!(reason, "advisory_has_no_version_data");
+        // the reason names the block, because a record can carry several
+        assert_eq!(reason, "advisory_block_without_version_data");
     }
 
     #[test]
@@ -502,6 +524,64 @@ mod tests {
         let (state, reason, _) = evaluate("bash", "5.2.15-2+b2", "Debian:12", &advisory);
         assert_eq!(state, Applicability::Affected);
         assert_eq!(reason, "version_listed");
+    }
+
+    // Mixed advisory blocks: one with ranges, one with only a version list.
+    // The verdict must not depend on the JSON order, and the listed version
+    // must be reported as affected in both orders.
+    fn mixed_blocks(range_first: bool) -> Vulnerability {
+        let with_range = Affected {
+            package: Some(AffectedPackage {
+                ecosystem: Some("Debian:12".to_string()),
+                name: Some("bash".to_string()),
+            }),
+            ranges: vec![Range {
+                kind: Some("ECOSYSTEM".to_string()),
+                events: vec![introduced_fixed("0", "1.0")],
+            }],
+            versions: Vec::new(),
+        };
+        let with_versions = Affected {
+            package: Some(AffectedPackage {
+                ecosystem: Some("Debian:12".to_string()),
+                name: Some("bash".to_string()),
+            }),
+            ranges: Vec::new(),
+            versions: vec!["2.0".to_string()],
+        };
+        let mut advisory = vulnerability(Vec::new(), false);
+        advisory.affected = if range_first {
+            vec![with_range, with_versions]
+        } else {
+            vec![with_versions, with_range]
+        };
+        advisory
+    }
+
+    #[test]
+    fn mixed_blocks_are_order_independent() {
+        for range_first in [true, false] {
+            let advisory = mixed_blocks(range_first);
+            let (state, reason, _) = evaluate("bash", "2.0", "Debian:12", &advisory);
+            assert_eq!(
+                state,
+                Applicability::Affected,
+                "order range_first={range_first} must still see the listed version (reason {reason})"
+            );
+            assert_eq!(reason, "version_listed");
+        }
+    }
+
+    #[test]
+    fn block_without_any_version_data_prevents_not_affected() {
+        let mut advisory = vulnerability(vec![introduced_fixed("0", "1.0")], false);
+        let mut empty_block = advisory.affected[0].clone();
+        empty_block.ranges = Vec::new();
+        empty_block.versions = Vec::new();
+        advisory.affected.push(empty_block);
+        let (state, reason, _) = evaluate("bash", "2.0", "Debian:12", &advisory);
+        assert_eq!(state, Applicability::Unknown);
+        assert_eq!(reason, "advisory_block_without_version_data");
     }
 
     // T-16: package names are matched case-sensitively. "Bash" is not "bash",

@@ -57,11 +57,15 @@ impl Ord for DpkgVersion {
         self.epoch
             .cmp(&other.epoch)
             .then_with(|| verrevcmp(self.upstream.as_bytes(), other.upstream.as_bytes()))
-            .then_with(|| match (&self.revision, &other.revision) {
-                (None, None) => Ordering::Equal,
-                (None, Some(_)) => Ordering::Less,
-                (Some(_), None) => Ordering::Greater,
-                (Some(a), Some(b)) => verrevcmp(a.as_bytes(), b.as_bytes()),
+            .then_with(|| {
+                // A missing revision is the empty string, not "smaller than any
+                // revision": dpkg treats "1.0" and "1.0-0" as equal because
+                // verrevcmp ignores leading zeros. Comparing None/Some directly
+                // produced a wrong verdict for an introduced="1.0-0" range.
+                verrevcmp(
+                    self.revision.as_deref().unwrap_or("").as_bytes(),
+                    other.revision.as_deref().unwrap_or("").as_bytes(),
+                )
             })
     }
 }
@@ -380,6 +384,19 @@ mod tests {
         assert_eq!(compare_dpkg("1.0a", "1.0"), Some(Ordering::Greater));
         assert_eq!(compare_dpkg("1.0-a", "1.0"), Some(Ordering::Greater));
         assert_eq!(compare_dpkg("1.0~a", "1.0"), Some(Ordering::Less));
+    }
+
+    // Verified against dpkg 1.23 (`dpkg --compare-versions`): "1.0" and "1.0-0"
+    // are equal, because a missing revision compares as the empty string and
+    // leading zeros are ignored. The previous None/Some ordering made "1.0"
+    // strictly smaller, which turned an introduced="1.0-0" range into a
+    // wrong "not_affected".
+    #[test]
+    fn dpkg_missing_revision_equals_zero_revision() {
+        assert_eq!(compare_dpkg("1.0", "1.0-0"), Some(Ordering::Equal));
+        assert_eq!(compare_dpkg("1.0-0", "1.0"), Some(Ordering::Equal));
+        assert_eq!(compare_dpkg("1.0-0", "1.0-1"), Some(Ordering::Less));
+        assert_eq!(compare_dpkg("1.0", "1.0-1"), Some(Ordering::Less));
     }
 
     #[test]

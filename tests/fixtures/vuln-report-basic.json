@@ -25,8 +25,13 @@
       "applicability": "affected",
       "reason": "version_in_affected_range",
       "osv_id": "DEBIAN-CVE-2024-11053",
-      "aliases": ["CVE-2024-11053", "DEBIAN-CVE-2024-11053"],
-      "fixed_versions": ["7.88.1-10+deb12u10"],
+      "aliases": [
+        "CVE-2024-11053",
+        "DEBIAN-CVE-2024-11053"
+      ],
+      "fixed_versions": [
+        "7.88.1-10+deb12u10"
+      ],
       "known_exploitation": false,
       "stale": false,
       "data_age_seconds": 120,
@@ -43,8 +48,13 @@
       "applicability": "not_affected",
       "reason": "version_outside_all_affected_ranges",
       "osv_id": "DEBIAN-CVE-2023-38545",
-      "aliases": ["CVE-2023-38545", "DEBIAN-CVE-2023-38545"],
-      "fixed_versions": ["7.88.1-10+deb12u4"],
+      "aliases": [
+        "CVE-2023-38545",
+        "DEBIAN-CVE-2023-38545"
+      ],
+      "fixed_versions": [
+        "7.88.1-10+deb12u4"
+      ],
       "known_exploitation": true,
       "kev_due_date": "2024-11-01",
       "kev_vendor_product": "Haxx curl",
@@ -70,5 +80,7 @@
       "source": "osv-api",
       "rationale": "the advisory source returned no entry for this package and version; this is not a safety statement"
     }
-  ]
+  ],
+  "inventory_truncated": false,
+  "kev_stale": false
 }

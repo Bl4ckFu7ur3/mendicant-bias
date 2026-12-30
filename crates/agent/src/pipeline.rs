@@ -76,6 +76,33 @@ pub struct Outcome {
     pub preview: Option<PayloadPreview>,
 }
 
+/// Carry the collector's own status into the report.
+///
+/// Without this, a failing `dpkg-query` (unreadable `/var/lib/dpkg`) produced an
+/// empty report with exit code 0 — indistinguishable from "everything checked,
+/// nothing found". Any verdict derived from an unusable inventory is lifted to
+/// `unknown` and the reason names the inventory, not the advisory source.
+pub fn apply_inventory_status(report: &mut VulnReport, warning: Option<&str>, truncated: bool) {
+    report.inventory_truncated = truncated;
+    let Some(warning) = warning else { return };
+    report.inventory_warning = Some(warning.to_string());
+    for finding in &mut report.findings {
+        finding.applicability = Applicability::Unknown;
+        finding.reason = "inventory_unavailable".to_string();
+        finding.confidence = 0.0;
+        finding.rationale = format!("the package inventory itself reported a problem: {warning}");
+    }
+    report.summary = Summary {
+        packages_checked: report.summary.packages_checked,
+        advisories_considered: report.summary.advisories_considered,
+        affected: 0,
+        not_affected: 0,
+        no_known_match: 0,
+        unknown: report.findings.len(),
+        stale: report.summary.stale,
+    };
+}
+
 /// Build the query list for a package set.
 pub fn build_queries(packages: &[PackageRef], ecosystem: &str) -> Vec<Query> {
     packages
@@ -160,11 +187,14 @@ pub fn run<T: HttpTransport>(
                     schema_version: REPORT_SCHEMA_VERSION.to_string(),
                     generated_at_unix: now,
                     mode: mode_label(options),
+                    inventory_warning: None,
+                    inventory_truncated: false,
                     distribution,
                     ecosystem: None,
                     mapping_issue: Some(MappingIssueReport::from(&issue)),
                     kev_catalog_version: None,
                     kev_catalog_released_at: None,
+                    kev_stale: false,
                     summary: summarize(&findings, packages.len(), 0),
                     findings,
                 },
@@ -188,8 +218,12 @@ pub fn run<T: HttpTransport>(
     // cached index means "we never asked", which must not look like
     // "no advisory exists".
     let mut answered: Vec<bool> = vec![false; packages.len()];
+    // True when a cached query index was too old to be trusted.
+    let mut stale_index = false;
 
     if options.online {
+        // with --refresh the cached index is ignored as well: the batch result is
+        // authoritative for this run and overwrites the stored index
         match client.query_batch(&queries) {
             Ok(results) => {
                 for (index, refs) in results.iter().enumerate() {
@@ -197,12 +231,12 @@ pub fn run<T: HttpTransport>(
                     if let Ok(body) = serde_json::to_string(&ids) {
                         let _ = cache.store_record(
                             "index",
-                            &sanitize_key(&format!(
+                            &format!(
                                 "{}::{}::{}",
                                 queries[index].package.ecosystem,
                                 queries[index].package.name,
                                 queries[index].version
-                            )),
+                            ),
                             None,
                             &body,
                             now,
@@ -244,11 +278,14 @@ pub fn run<T: HttpTransport>(
                         schema_version: REPORT_SCHEMA_VERSION.to_string(),
                         generated_at_unix: now,
                         mode: mode_label(options),
+                        inventory_warning: None,
+                        inventory_truncated: false,
                         distribution,
                         ecosystem: Some(ecosystem.to_string()),
                         mapping_issue: None,
                         kev_catalog_version: None,
                         kev_catalog_released_at: None,
+                        kev_stale: false,
                         summary: summarize(&findings, packages.len(), 0),
                         findings,
                     },
@@ -258,11 +295,17 @@ pub fn run<T: HttpTransport>(
         }
     } else {
         for (index, query) in queries.iter().enumerate() {
-            let key = sanitize_key(&format!(
+            let key = format!(
                 "{}::{}::{}",
                 query.package.ecosystem, query.package.name, query.version
-            ));
-            if let Ok(Some((body, _))) = cache.load_latest("index", &key) {
+            );
+            if let Ok(Some((body, manifest))) = cache.load_latest("index", &key) {
+                // A stale index is not an answer: reporting "no known match"
+                // from a months-old query result would be a silent safety claim.
+                if manifest.is_stale(now, options.max_age_seconds) {
+                    stale_index = true;
+                    continue;
+                }
                 if let Ok(ids) = serde_json::from_str::<Vec<String>>(&body) {
                     ids_by_package[index] = ids;
                     answered[index] = true;
@@ -278,8 +321,13 @@ pub fn run<T: HttpTransport>(
             if records.contains_key(id) {
                 continue;
             }
-            let key = sanitize_key(id);
-            let cached = cache.load_latest("osv", &key).ok().flatten();
+            let key = id.to_string();
+            // --refresh forces a fetch even when a cached record exists
+            let cached = if options.refresh {
+                None
+            } else {
+                cache.load_latest("osv", &key).ok().flatten()
+            };
             let (body, stale, age) = match cached {
                 Some((body, manifest)) => {
                     let age = manifest.age_seconds(now);
@@ -325,6 +373,30 @@ pub fn run<T: HttpTransport>(
         let ids = &ids_by_package[index];
         if ids.is_empty() {
             // Offline without a cached answer is ignorance, not a clean result.
+            if !answered[index] && stale_index {
+                findings.push(Finding {
+                    finding_id: format!("STALEINDEX:{}", package.name),
+                    package: package.name.clone(),
+                    installed_version: package.version.clone(),
+                    architecture: package.architecture.clone(),
+                    ecosystem: ecosystem.to_string(),
+                    applicability: Applicability::Unknown,
+                    reason: "cached_index_stale".to_string(),
+                    osv_id: None,
+                    aliases: Vec::new(),
+                    fixed_versions: Vec::new(),
+                    known_exploitation: false,
+                    kev_due_date: None,
+                    kev_vendor_product: None,
+                    kev_known_ransomware: false,
+                    stale: true,
+                    data_age_seconds: 0,
+                    confidence: 0.0,
+                    source: "cache".to_string(),
+                    rationale: "the cached query index is older than the freshness limit; run --online to refresh".to_string(),
+                });
+                continue;
+            }
             if !answered[index] {
                 findings.push(Finding {
                     finding_id: format!("UNKNOWN:{}", package.name),
@@ -394,8 +466,11 @@ pub fn run<T: HttpTransport>(
                     data_age_seconds: 0,
                     confidence: 0.0,
                     source: "cache".to_string(),
-                    rationale: "the advisory record is not cached and online mode is off"
-                        .to_string(),
+                    rationale: if options.online {
+                        "the advisory record could not be fetched from the source".to_string()
+                    } else {
+                        "the advisory record is not cached and online mode is off".to_string()
+                    },
                 });
                 continue;
             };
@@ -404,7 +479,7 @@ pub fn run<T: HttpTransport>(
                 crate::vulncheck::evaluate(&package.name, &package.version, ecosystem, record);
             let kev_entry = kev
                 .as_ref()
-                .and_then(|catalog| catalog.exploitation_signal(&record.aliases));
+                .and_then(|(catalog, _)| catalog.exploitation_signal(&record.aliases));
             let mut aliases = record.aliases.clone();
             aliases.push(record.id.clone());
             aliases.sort();
@@ -457,15 +532,20 @@ pub fn run<T: HttpTransport>(
             schema_version: REPORT_SCHEMA_VERSION.to_string(),
             generated_at_unix: now,
             mode: mode_label(options),
+            inventory_warning: None,
+            inventory_truncated: false,
             distribution,
             ecosystem: Some(ecosystem.to_string()),
             mapping_issue: None,
             kev_catalog_version: kev
                 .as_ref()
-                .and_then(|catalog| catalog.catalog_version.clone()),
+                .map(|(catalog, _)| catalog.catalog_version.clone())
+                .unwrap_or(None),
             kev_catalog_released_at: kev
                 .as_ref()
-                .and_then(|catalog| catalog.date_released.clone()),
+                .map(|(catalog, _)| catalog.date_released.clone())
+                .unwrap_or(None),
+            kev_stale: kev.as_ref().map(|(_, stale)| *stale).unwrap_or(false),
             summary: summarize(&findings, packages.len(), advisories),
             findings,
         },
@@ -519,11 +599,14 @@ fn empty_report(
         schema_version: REPORT_SCHEMA_VERSION.to_string(),
         generated_at_unix: now,
         mode: mode_label(options),
+        inventory_warning: None,
+        inventory_truncated: false,
         distribution,
         ecosystem: Some(ecosystem.to_string()),
         mapping_issue: None,
         kev_catalog_version: None,
         kev_catalog_released_at: None,
+        kev_stale: false,
         summary: Summary {
             packages_checked: packages,
             advisories_considered: 0,
@@ -560,10 +643,13 @@ fn load_kev<T: HttpTransport>(
     client: &OsvClient<T>,
     options: &Options,
     now: u64,
-) -> Option<KevCatalog> {
-    if let Ok(Some((body, _))) = cache.load_latest("kev", "catalog") {
+) -> Option<(KevCatalog, bool)> {
+    if let Ok(Some((body, manifest))) = cache.load_latest("kev", "catalog") {
         if let Ok(catalog) = KevCatalog::parse(&body) {
-            return Some(catalog);
+            // The catalogue is still usable for enrichment, but the report must
+            // say when it is older than the freshness limit.
+            let stale = manifest.is_stale(now, options.max_age_seconds);
+            return Some((catalog, stale));
         }
     }
     if !options.online {
@@ -572,19 +658,7 @@ fn load_kev<T: HttpTransport>(
     let body = client.transport_get(KEV_URL).ok()?;
     let catalog = KevCatalog::parse(&body).ok()?;
     let _ = cache.store_kev(KEV_URL, &body, now);
-    Some(catalog)
-}
-
-fn sanitize_key(key: &str) -> String {
-    key.chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.') {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect()
+    Some((catalog, false))
 }
 
 #[cfg(test)]
@@ -899,6 +973,238 @@ mod tests {
             Applicability::Unknown
         );
         assert_eq!(outcome.report.findings[0].reason, "osv_query_failed");
+    }
+
+    // Contract test against real data: the 42 packages are genuine
+    // `rpm -qa --qf '%{NAME}\t%{EVR}\t%{ARCH}'` output from a Rocky Linux 9.5
+    // database, the advisory records were fetched from api.osv.dev and reduced
+    // to the fields the agent reads. Eleven of them carry an advisory whose
+    // range starts at 0 and fixes a version newer than the installed one.
+    #[test]
+    fn rocky9_real_data_produces_the_expected_verdicts() {
+        use std::path::PathBuf;
+
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/osv");
+        let index: std::collections::BTreeMap<String, Vec<String>> = serde_json::from_str(
+            include_str!("../../../tests/fixtures/osv/rocky9-index.json"),
+        )
+        .expect("index parses");
+
+        let packages: Vec<PackageRef> = include_str!("../../../tests/fixtures/rpm-qa-rocky9.txt")
+            .lines()
+            .filter_map(|line| {
+                let fields: Vec<&str> = line.split('\t').collect();
+                (fields.len() == 3).then(|| PackageRef {
+                    name: fields[0].to_string(),
+                    version: fields[1].to_string(),
+                    architecture: fields[2].to_string(),
+                })
+            })
+            .collect();
+        assert_eq!(packages.len(), 42, "fixture holds the full rpm database");
+
+        struct FixtureTransport {
+            index: std::collections::BTreeMap<String, Vec<String>>,
+            dir: PathBuf,
+        }
+
+        impl HttpTransport for FixtureTransport {
+            fn post_json(&self, _url: &str, body: &str) -> Result<String, TransportError> {
+                let parsed: serde_json::Value = serde_json::from_str(body).unwrap();
+                let results: Vec<serde_json::Value> = parsed["queries"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|query| {
+                        let name = query["package"]["name"].as_str().unwrap();
+                        match self.index.get(name) {
+                            Some(ids) => serde_json::json!({
+                                "vulns": ids.iter().map(|id| serde_json::json!({ "id": id })).collect::<Vec<_>>()
+                            }),
+                            None => serde_json::json!({}),
+                        }
+                    })
+                    .collect();
+                Ok(serde_json::json!({ "results": results }).to_string())
+            }
+
+            fn get(&self, url: &str) -> Result<String, TransportError> {
+                let id = url.rsplit('/').next().unwrap();
+                let file = self
+                    .dir
+                    .join(format!("rocky9-{}.json", id.replace(':', "_")));
+                std::fs::read_to_string(&file).map_err(|error| TransportError {
+                    status: Some(404),
+                    message: error.to_string(),
+                })
+            }
+        }
+
+        let transport = FixtureTransport {
+            index: index.clone(),
+            dir: fixtures,
+        };
+        let client = OsvClient::new(&transport, OSV_BASE_URL);
+        let cache = cache("rocky-fixture");
+        let release = OsRelease {
+            id: Some("rocky".to_string()),
+            version_id: Some("9.5".to_string()),
+            ..Default::default()
+        };
+
+        let outcome = run(
+            &cache,
+            &client,
+            &packages,
+            &release,
+            "rpm",
+            &Options {
+                online: true,
+                ..Default::default()
+            },
+            1_000,
+        );
+
+        assert_eq!(outcome.report.ecosystem.as_deref(), Some("Rocky Linux:9"));
+        // 11 packages carry advisories; sqlite-libs has two, so the finding
+        // count is 12 while the package count stays 31 unmatched + 11 matched.
+        assert_eq!(
+            outcome.report.summary.affected, 12,
+            "advisories fix newer versions"
+        );
+        let distinct: std::collections::BTreeSet<&str> = outcome
+            .report
+            .findings
+            .iter()
+            .filter(|finding| finding.applicability == Applicability::Affected)
+            .map(|finding| finding.package.as_str())
+            .collect();
+        assert_eq!(distinct.len(), 11, "eleven distinct packages are affected");
+        assert_eq!(outcome.report.summary.no_known_match, 31);
+        assert_eq!(
+            outcome.report.summary.unknown, 0,
+            "no verdict may be undecided"
+        );
+
+        // Epoch handling: dbus-libs carries epoch 1 on both sides.
+        let dbus = outcome
+            .report
+            .findings
+            .iter()
+            .find(|finding| finding.package == "dbus-libs")
+            .expect("dbus-libs finding");
+        assert_eq!(dbus.applicability, Applicability::Affected);
+        assert!(dbus.installed_version.starts_with("1:"));
+        assert!(dbus.fixed_versions.iter().any(|v| v.starts_with("1:")));
+    }
+
+    // A failing collector must not look like a clean result: the report carries
+    // the warning and no finding may keep a confident verdict.
+    #[test]
+    fn inventory_warning_lifts_every_verdict_to_unknown() {
+        let transport = ScriptedTransport::new(
+            vec![r#"{"results":[{"vulns":[{"id":"OSV-2026-1"}]}]}"#],
+            vec![&advisory("5.2.15-3")],
+            None,
+        );
+        let client = OsvClient::new(&transport, OSV_BASE_URL);
+        let c = cache("inventory-warning");
+        let mut outcome = run(
+            &c,
+            &client,
+            &[package("bash", "5.2.15-2")],
+            &release("debian", "12"),
+            "dpkg",
+            &Options {
+                online: true,
+                ..Default::default()
+            },
+            1_000,
+        );
+        assert_eq!(
+            outcome.report.findings[0].applicability,
+            Applicability::Affected
+        );
+
+        apply_inventory_status(
+            &mut outcome.report,
+            Some("could not run /usr/bin/dpkg-query: permission denied"),
+            true,
+        );
+
+        assert_eq!(
+            outcome.report.inventory_warning.as_deref(),
+            Some("could not run /usr/bin/dpkg-query: permission denied")
+        );
+        assert!(outcome.report.inventory_truncated);
+        assert_eq!(
+            outcome.report.findings[0].applicability,
+            Applicability::Unknown
+        );
+        assert_eq!(outcome.report.findings[0].reason, "inventory_unavailable");
+        assert_eq!(outcome.report.summary.affected, 0);
+        assert_eq!(outcome.report.summary.unknown, 1);
+    }
+
+    // A cached query index that is older than the freshness limit is not an
+    // answer: it must not produce no_known_match.
+    #[test]
+    fn stale_query_index_yields_unknown() {
+        let transport = ScriptedTransport::new(vec![r#"{"results":[{}]}"#], Vec::new(), None);
+        let client = OsvClient::new(&transport, OSV_BASE_URL);
+        let c = cache("stale-index");
+        let packages = [package("bash", "5.2.15-2")];
+        // seed the index at t=1000
+        run(
+            &c,
+            &client,
+            &packages,
+            &release("debian", "12"),
+            "dpkg",
+            &Options {
+                online: true,
+                ..Default::default()
+            },
+            1_000,
+        );
+        // read it much later with a one-minute freshness window
+        let offline = OsvClient::new(FixturelessTransport, OSV_BASE_URL);
+        let outcome = run(
+            &c,
+            &offline,
+            &packages,
+            &release("debian", "12"),
+            "dpkg",
+            &Options {
+                max_age_seconds: 60,
+                ..Default::default()
+            },
+            5_000,
+        );
+        assert_eq!(
+            outcome.report.findings[0].applicability,
+            Applicability::Unknown
+        );
+        assert_eq!(outcome.report.findings[0].reason, "cached_index_stale");
+        assert!(outcome.report.findings[0].stale);
+    }
+
+    /// Transport that fails every call; used where no network may happen.
+    struct FixturelessTransport;
+
+    impl HttpTransport for FixturelessTransport {
+        fn post_json(&self, _url: &str, _body: &str) -> Result<String, TransportError> {
+            Err(TransportError {
+                status: Some(500),
+                message: "offline run".into(),
+            })
+        }
+        fn get(&self, _url: &str) -> Result<String, TransportError> {
+            Err(TransportError {
+                status: Some(500),
+                message: "offline run".into(),
+            })
+        }
     }
 
     #[test]

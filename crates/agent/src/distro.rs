@@ -74,8 +74,10 @@ pub struct EcosystemRule {
 /// Released mappings. Adding an entry is a deliberate act: each one claims that
 /// package naming, version semantics and OSV coverage were checked for that
 /// distribution. Debian and Ubuntu are covered by the cross-distribution tests
-/// in `tests/cross-distro`; RPM ecosystems are intentionally absent until the
-/// same evidence exists for them.
+/// in `tests/cross-distro`. Rocky Linux 9 was released after the name-level
+/// validation documented in `docs/RPM_ECOSYSTEM_VALIDATION.md`: 11 of 42 real
+/// packages returned advisories and every one of them listed the exact binary
+/// package name plus an epoch-carrying RPM range.
 pub const ECOSYSTEM_ALLOWLIST: &[EcosystemRule] = &[
     EcosystemRule {
         distro_id: "debian",
@@ -88,6 +90,13 @@ pub const ECOSYSTEM_ALLOWLIST: &[EcosystemRule] = &[
         version_prefix: "24.04",
         // Ubuntu's OSV ecosystem name includes the LTS marker.
         ecosystem: "Ubuntu:24.04:LTS",
+    },
+    EcosystemRule {
+        distro_id: "rocky",
+        version_prefix: "9",
+        // Rocky publishes per-binary entries ("dbus-libs", not "dbus") with a
+        // purl of pkg:rpm/rocky-linux/<binary>?distro=rocky-linux-9&epoch=<n>.
+        ecosystem: "Rocky Linux:9",
     },
 ];
 
@@ -268,9 +277,26 @@ mod tests {
         );
     }
 
+    // Rocky Linux 9 is released after the name-level validation in
+    // docs/RPM_ECOSYSTEM_VALIDATION.md. AlmaLinux stays out: its namings were
+    // never checked, and Rocky results must not be transferred blind.
     #[test]
-    fn rpm_distributions_are_not_yet_on_the_allowlist() {
-        let issue = ecosystem_for(&release("rocky", "9.5"), "rpm").unwrap_err();
-        assert_eq!(issue.code(), "ecosystem_not_supported");
+    fn rocky9_is_released_while_almalinux_is_not() {
+        assert_eq!(
+            ecosystem_for(&release("rocky", "9.5"), "rpm"),
+            Ok("Rocky Linux:9")
+        );
+        assert_eq!(
+            ecosystem_for(&release("rocky", "9"), "rpm"),
+            Ok("Rocky Linux:9")
+        );
+        assert_eq!(
+            ecosystem_for(&release("rocky", "10.0"), "rpm")
+                .unwrap_err()
+                .code(),
+            "distro_version_not_supported"
+        );
+        let alma = ecosystem_for(&release("almalinux", "9.5"), "rpm").unwrap_err();
+        assert_eq!(alma.code(), "ecosystem_not_supported");
     }
 }

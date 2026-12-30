@@ -2,8 +2,9 @@ use serde::Serialize;
 use std::env;
 use std::fs;
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -148,6 +149,39 @@ fn parse_rpm_output(output: &str, max_packages: usize) -> PackageInventory {
     }
 }
 
+/// SIGKILL, used to tear down a collector and everything it started.
+const SIGKILL: i32 = 9;
+
+extern "C" {
+    /// POSIX kill(2). With a negative pid it signals the process group.
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+
+/// Start the collector in its own process group and, on failure or timeout,
+/// signal the whole group.
+///
+/// `child.kill()` only reaches the direct child. A wrapper that spawns a
+/// descendant (a shell script around a package manager, for example) leaves that
+/// descendant running with the pipe open even after the child is gone. Starting
+/// the child as its own group leader via `process_group(0)` makes
+/// `kill(-pgid, SIGKILL)` reach every process the collector started.
+fn kill_collector_group(child: &mut Child) {
+    let group = child.id() as i32;
+    // SAFETY: the child was spawned with process_group(0), so its pid is also
+    // its process group id and a negative pid targets exactly that group. The
+    // call touches no Rust memory and its result is intentionally ignored: the
+    // group may already be gone, which is the outcome we want anyway.
+    unsafe {
+        kill(-pid_group(group), SIGKILL);
+    }
+    let _ = child.wait();
+}
+
+/// Kept separate so the negated pid is obvious at the call site.
+fn pid_group(pid: i32) -> i32 {
+    pid
+}
+
 fn run_read_only_command(candidates: &[&str], args: &[&str]) -> Result<Option<Vec<u8>>, String> {
     run_read_only_command_with_timeout(candidates, args, COMMAND_TIMEOUT)
 }
@@ -177,6 +211,8 @@ fn run_read_only_command_with_timeout(
         .env("LC_ALL", "C")
         .env("LANG", "C")
         .env("PATH", "/usr/bin:/bin")
+        // own process group, so a timeout can tear down descendants too
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -216,21 +252,18 @@ fn run_read_only_command_with_timeout(
                 captured_output = Some(match handle.join() {
                     Ok(result) => result,
                     Err(_) => {
-                        let _ = child.kill();
-                        let _ = child.wait();
+                        kill_collector_group(&mut child);
                         return Err("output reader thread panicked".to_string());
                     }
                 });
                 match captured_output.as_ref().expect("output just stored") {
                     Ok(bytes) if bytes.len() > MAX_COMMAND_OUTPUT_BYTES => {
-                        let _ = child.kill();
-                        let _ = child.wait();
+                        kill_collector_group(&mut child);
                         return Err(format!("{} output exceeded the safety limit", executable));
                     }
                     Err(error) => {
                         let error = error.clone();
-                        let _ = child.kill();
-                        let _ = child.wait();
+                        kill_collector_group(&mut child);
                         return Err(error);
                     }
                     _ => {}
@@ -243,8 +276,7 @@ fn run_read_only_command_with_timeout(
                 Ok(Some(status)) => exit_status = Some(status),
                 Ok(None) => {}
                 Err(error) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    kill_collector_group(&mut child);
                     return Err(format!("could not check {} status: {error}", executable));
                 }
             }
@@ -255,8 +287,7 @@ fn run_read_only_command_with_timeout(
         }
 
         if started.elapsed() >= timeout {
-            let _ = child.kill();
-            let _ = child.wait();
+            kill_collector_group(&mut child);
             // The reader thread is deliberately detached instead of joined: it
             // may be blocked on a pipe held open by a descendant process, and
             // waiting for it would defeat the timeout.
@@ -319,7 +350,10 @@ fn collect_packages(max_packages: usize) -> PackageInventory {
     let rpm_args = [
         "-qa",
         "--qf",
-        "%{NAME}\\t%{VERSION}-%{RELEASE}\\t%{ARCH}\\n",
+        // %{EVR} emits "epoch:version-release" only when the epoch is non-zero,
+        // so packages with epoch 1 (dbus-libs, gdbm-libs) compare correctly
+        // against OSV ranges, which always carry the epoch.
+        "%{NAME}\t%{EVR}\t%{ARCH}\n",
     ];
     match run_read_only_command(&["/usr/bin/rpm", "/bin/rpm"], &rpm_args) {
         Ok(Some(bytes)) => {
@@ -494,6 +528,11 @@ fn run_vuln_check(arguments: Vec<String>) -> i32 {
         }
     }
 
+    if options.refresh && !options.online {
+        eprintln!("error: --refresh requires --online (an offline run has nothing to refresh)");
+        return 2;
+    }
+
     let inventory = collect_inventory(max_packages);
     let packages: Vec<pipeline::PackageRef> = inventory
         .packages
@@ -511,7 +550,9 @@ fn run_vuln_check(arguments: Vec<String>) -> i32 {
     let transport = http::HttpsTransport::new();
     let client = osv::OsvClient::new(transport, pipeline::OSV_BASE_URL);
 
-    let outcome = pipeline::run(
+    let inventory_warning = inventory.warning.clone();
+    let inventory_truncated = inventory.truncated;
+    let mut outcome = pipeline::run(
         &cache,
         &client,
         &packages,
@@ -519,6 +560,12 @@ fn run_vuln_check(arguments: Vec<String>) -> i32 {
         manager,
         &options,
         cache::now_unix(),
+    );
+    // A failing collector must not look like a clean result.
+    pipeline::apply_inventory_status(
+        &mut outcome.report,
+        inventory_warning.as_deref(),
+        inventory_truncated,
     );
 
     if let Some(preview) = outcome.preview {
@@ -556,7 +603,12 @@ fn run_vuln_check(arguments: Vec<String>) -> i32 {
     match serde_json::to_string_pretty(report) {
         Ok(json) => {
             println!("{json}");
-            0
+            if report.inventory_warning.is_some() {
+                // documented in --help: 4 = the inventory could not be read
+                4
+            } else {
+                0
+            }
         }
         Err(error) => {
             eprintln!("error: could not serialize report: {error}");
@@ -586,6 +638,7 @@ fn default_cache_dir() -> String {
 #[cfg(test)]
 mod tests {
     use super::{parse_args_from, parse_dpkg_output, parse_rpm_output, PackageRecord};
+    use std::time::Instant;
 
     #[test]
     fn dpkg_parser_keeps_only_installed_packages() {
@@ -712,6 +765,85 @@ mod tests {
             std::time::Duration::from_millis(200),
         );
         assert!(matches!(result, Ok(None)));
+    }
+
+    // Regression: the RPM collector used "%{VERSION}-%{RELEASE}", which drops
+    // the epoch. Three packages in this real Rocky 9 database carry epoch 1, and
+    // without it every OSV range comparison treats them as epoch 0.
+    // The fixture is genuine output of `rpm -qa --qf '%{NAME}\t%{EVR}\t%{ARCH}'`.
+    #[test]
+    fn rpm_parser_preserves_the_epoch_from_real_output() {
+        let output = include_str!("../../../tests/fixtures/rpm-qa-rocky9.txt");
+        let inventory = parse_rpm_output(output, 1000);
+        assert!(
+            inventory.count >= 40,
+            "fixture should hold the full package set"
+        );
+
+        let dbus = inventory
+            .packages
+            .iter()
+            .find(|package| package.name == "dbus-libs")
+            .expect("dbus-libs is part of the fixture");
+        assert_eq!(dbus.version, "1:1.12.20-10.el9");
+
+        let with_epoch: Vec<&str> = inventory
+            .packages
+            .iter()
+            .filter(|package| package.version.contains(':'))
+            .map(|package| package.name.as_str())
+            .collect();
+        assert_eq!(
+            with_epoch.len(),
+            3,
+            "openssl-libs, dbus-libs and gdbm-libs carry epoch 1"
+        );
+    }
+
+    // Regression for the reported orphan case: a wrapper starts a descendant and
+    // waits for it. Killing only the child left the descendant running with the
+    // pipe open. The collector now starts in its own process group and the group
+    // is signalled on timeout, so nothing survives.
+    #[test]
+    fn timeout_terminates_the_whole_collector_group() {
+        let marker = "sleep 321";
+        // precondition: no stale probe process from an earlier run
+        let pre = std::process::Command::new("/bin/pgrep")
+            .arg("-f")
+            .arg(marker)
+            .output()
+            .expect("pgrep available");
+        assert!(
+            pre.stdout.is_empty(),
+            "a probe process from an earlier run is still alive; clean it up first"
+        );
+
+        let started = Instant::now();
+        let result = super::run_read_only_command_with_timeout(
+            // sh stays alive waiting for its child and keeps stdout open
+            &["/bin/sh"],
+            &["-c", "sleep 321 & wait"],
+            std::time::Duration::from_millis(500),
+        );
+        let elapsed = started.elapsed();
+        assert!(result.is_err(), "the wrapper must be reported as timed out");
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "the deadline must hold, took {elapsed:?}"
+        );
+
+        // give the kernel a moment to reap the group
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let after = std::process::Command::new("/bin/pgrep")
+            .arg("-f")
+            .arg(marker)
+            .output()
+            .expect("pgrep available");
+        assert!(
+            after.stdout.is_empty(),
+            "descendant survived the timeout: {}",
+            String::from_utf8_lossy(&after.stdout)
+        );
     }
 
     // Regression: the collector used to inherit the caller's environment, so a
