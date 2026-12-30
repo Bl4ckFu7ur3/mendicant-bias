@@ -4,7 +4,7 @@
 **Von:** L1l1ana (F4tSec)
 **Ausgangsstand:** `main = c10a373`
 **Aktueller Stand:** `main = 69a9808`
-**PR:** [#27](https://github.com/Bl4ckFu7ur3/mendicant-bias/pull/27) · Commit `c2f1a8e`-Bereich → `58ea2c3`
+**PR:** [#27](https://github.com/Bl4ckFu7ur3/mendicant-bias/pull/27) · Commit `58ea2c3`
 
 ---
 
