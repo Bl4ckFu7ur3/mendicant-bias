@@ -9,9 +9,8 @@ use std::path::PathBuf;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let database_url = std::env::var("MB_DATABASE_URL").map_err(|_| {
-        "MB_DATABASE_URL is not set; refusing to guess a database".to_string()
-    })?;
+    let database_url = std::env::var("MB_DATABASE_URL")
+        .map_err(|_| "MB_DATABASE_URL is not set; refusing to guess a database".to_string())?;
     let dir = std::env::args()
         .nth(1)
         .map(PathBuf::from)
