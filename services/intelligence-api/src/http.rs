@@ -125,6 +125,83 @@ impl From<Error> for Problem {
     }
 }
 
+/// An operator identity resolved from a registered admin certificate.
+///
+/// Separate from [`DeviceIdentity`] on purpose: a device certificate can never act
+/// as an operator, and the two resolution tables are disjoint.
+#[derive(Debug, Clone)]
+pub struct AdminIdentity {
+    pub tenant_id: uuid::Uuid,
+    pub role: String,
+    pub fingerprint: String,
+}
+
+impl AdminIdentity {
+    /// The value recorded as `set_by` in the consent row and the audit event.
+    /// A fingerprint prefix is enough to attribute a change without storing a value
+    /// that could be reused as a credential.
+    pub fn actor(&self) -> String {
+        format!("admin:{}", &self.fingerprint[..16])
+    }
+
+    pub fn may_set_consent(&self) -> bool {
+        matches!(self.role.as_str(), "consent_admin" | "curator")
+    }
+}
+
+/// Admin router: operator endpoints, resolved through the admin certificate table.
+pub fn admin_router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route(
+            "/v1/admin/devices/{device_id}/consents/{category}",
+            axum::routing::put(crate::consent::set_device_consent),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            require_admin_identity,
+        ))
+        .with_state(state)
+}
+
+/// Middleware: resolve the verified certificate against the admin table.
+///
+/// A certificate that resolved as a *device* is not consulted here; a fingerprint
+/// must be registered as an admin certificate to pass.
+async fn require_admin_identity(
+    State(state): State<Arc<AppState>>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let Some(fingerprint) = request
+        .extensions()
+        .get::<ClientFingerprint>()
+        .map(|value| value.0.clone())
+    else {
+        return Problem::missing_certificate().into_response();
+    };
+
+    match state.database.resolve_admin(&fingerprint).await {
+        Ok(Some((tenant_id, role))) => {
+            let identity = AdminIdentity {
+                tenant_id,
+                role: role.clone(),
+                fingerprint,
+            };
+            if !identity.may_set_consent() {
+                return Problem::new("insufficient-role", "Insufficient role", 403)
+                    .with_detail("This certificate may not change consent.")
+                    .into_response();
+            }
+            request.extensions_mut().insert(identity);
+            next.run(request).await
+        }
+        Ok(None) => Problem::new("unknown-certificate", "Certificate is not registered", 403)
+            .with_detail("No active admin certificate matches this fingerprint.")
+            .into_response(),
+        Err(error) => Problem::from(error).into_response(),
+    }
+}
+
 /// Router for the unauthenticated surface (liveness only).
 pub fn health_router(state: Arc<AppState>) -> Router {
     Router::new()
@@ -146,6 +223,10 @@ pub fn device_router(state: Arc<AppState>) -> Router {
         // The extractor reads the raw body with an explicit cap, so the size check
         // happens before any JSON parsing. DefaultBodyLimit is the outer fence.
         .route("/v1/incidents", post(crate::incidents::submit_incident))
+        .route(
+            "/v1/devices/me/consents",
+            get(crate::consent::list_own_consents),
+        )
         .layer(axum::extract::DefaultBodyLimit::max(
             crate::incidents::MAX_BODY_BYTES,
         ))

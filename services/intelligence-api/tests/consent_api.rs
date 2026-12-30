@@ -1,0 +1,244 @@
+//! Consent API against a real database: history, audit, role separation, tenant
+//! isolation and version behaviour.
+
+use intelligence_api::db::Database;
+use std::path::Path;
+use uuid::Uuid;
+
+async fn connect() -> Option<Database> {
+    let url = std::env::var("MB_OWNER_DATABASE_URL")
+        .or_else(|_| std::env::var("MB_TEST_DATABASE_URL"))
+        .ok()?;
+    Some(Database::connect(&url, 8).expect("connect"))
+}
+
+fn migration_dir() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../migrations")
+}
+
+async fn seed_tenant_with_device(db: &Database) -> (Uuid, Uuid) {
+    let tenant = Uuid::new_v4();
+    let device = Uuid::new_v4();
+    let client = db.pool().get().await.expect("connection");
+    client
+        .batch_execute(&format!(
+            "INSERT INTO tenant_data.tenant (id, name) VALUES ('{tenant}', 'consent-api');
+             INSERT INTO tenant_data.device
+                (id, tenant_id, public_key_fingerprint, client_version, status)
+             VALUES ('{device}', '{tenant}', 'pk-{device}', '0.1.0', 'active');"
+        ))
+        .await
+        .expect("seed");
+    (tenant, device)
+}
+
+async fn register_admin(db: &Database, tenant: Uuid, role: &str) -> String {
+    let fingerprint = format!("{:064x}", Uuid::new_v4().as_u128());
+    db.pool()
+        .get()
+        .await
+        .expect("connection")
+        .execute(
+            "INSERT INTO tenant_data.admin_certificate (fingerprint, tenant_id, role, label)
+             VALUES ($1, $2, $3, 'test operator')",
+            &[&fingerprint, &tenant, &role],
+        )
+        .await
+        .expect("admin certificate");
+    fingerprint
+}
+
+#[tokio::test]
+async fn granting_consent_writes_history_and_audit() {
+    let Some(db) = connect().await else {
+        return eprintln!("skipped: no database");
+    };
+    db.migrate(&migration_dir()).await.expect("migrate");
+
+    let (tenant, device) = seed_tenant_with_device(&db).await;
+
+    let state = db
+        .set_consent(tenant, device, "security_event", true, 1, "admin:test")
+        .await
+        .expect("grant");
+    assert!(state.enabled);
+    assert_eq!(state.version, 1);
+
+    // revoke it
+    let state = db
+        .set_consent(tenant, device, "security_event", false, 2, "admin:test")
+        .await
+        .expect("revoke");
+    assert!(!state.enabled);
+    assert_eq!(state.version, 2);
+
+    let client = db.pool().get().await.expect("connection");
+
+    // append-only history: both versions are present, newest first
+    let versions: Vec<i32> = client
+        .query(
+            "SELECT version FROM tenant_data.consent_history
+              WHERE tenant_id = $1 AND device_id = $2 AND category = 'security_event'
+              ORDER BY version",
+            &[&tenant, &device],
+        )
+        .await
+        .expect("history")
+        .iter()
+        .map(|row| row.get("version"))
+        .collect();
+    assert_eq!(versions, vec![1, 2], "both versions must be recorded");
+
+    // audit: one event per change, with the actor
+    let actions: Vec<String> = client
+        .query(
+            "SELECT action FROM audit.audit_event
+              WHERE tenant_id = $1 AND object_id = $2 AND object_type = 'consent'
+              ORDER BY occurred_at",
+            &[&tenant, &device],
+        )
+        .await
+        .expect("audit")
+        .iter()
+        .map(|row| row.get("action"))
+        .collect();
+    assert_eq!(
+        actions,
+        vec!["consent.granted".to_string(), "consent.revoked".to_string()],
+        "each change must be audited"
+    );
+}
+
+#[tokio::test]
+async fn a_revoked_consent_stops_the_intake() {
+    let Some(db) = connect().await else {
+        return eprintln!("skipped: no database");
+    };
+    db.migrate(&migration_dir()).await.expect("migrate");
+
+    let (tenant, device) = seed_tenant_with_device(&db).await;
+    db.set_consent(tenant, device, "security_event", true, 1, "admin:test")
+        .await
+        .expect("grant");
+    assert_eq!(
+        db.active_consent_version(tenant, device, "security_event")
+            .await
+            .expect("lookup"),
+        Some(1)
+    );
+
+    db.set_consent(tenant, device, "security_event", false, 2, "admin:test")
+        .await
+        .expect("revoke");
+    assert_eq!(
+        db.active_consent_version(tenant, device, "security_event")
+            .await
+            .expect("lookup"),
+        None,
+        "after a revocation the intake path must see no consent"
+    );
+}
+
+#[tokio::test]
+async fn a_device_of_another_tenant_cannot_be_given_consent() {
+    let Some(db) = connect().await else {
+        return eprintln!("skipped: no database");
+    };
+    db.migrate(&migration_dir()).await.expect("migrate");
+
+    let (tenant_a, _device_a) = seed_tenant_with_device(&db).await;
+    let (_tenant_b, device_b) = seed_tenant_with_device(&db).await;
+
+    let result = db
+        .set_consent(tenant_a, device_b, "security_event", true, 1, "admin:test")
+        .await;
+    assert!(
+        result.is_err(),
+        "setting consent for another tenant's device must fail"
+    );
+
+    // and nothing was written
+    let client = db.pool().get().await.expect("connection");
+    let rows: i64 = client
+        .query_one(
+            "SELECT count(*) FROM tenant_data.consent WHERE device_id = $1",
+            &[&device_b],
+        )
+        .await
+        .expect("count")
+        .get(0);
+    assert_eq!(rows, 0);
+}
+
+#[tokio::test]
+async fn only_registered_admin_certificates_resolve() {
+    let Some(db) = connect().await else {
+        return eprintln!("skipped: no database");
+    };
+    db.migrate(&migration_dir()).await.expect("migrate");
+
+    let (tenant, _device) = seed_tenant_with_device(&db).await;
+    let admin = register_admin(&db, tenant, "consent_admin").await;
+
+    let resolved = db.resolve_admin(&admin).await.expect("resolve");
+    let (resolved_tenant, role) = resolved.expect("a registered admin must resolve");
+    assert_eq!(resolved_tenant, tenant);
+    assert_eq!(role, "consent_admin");
+
+    // unknown fingerprint
+    let unknown = format!("{:064x}", Uuid::new_v4().as_u128());
+    assert!(db.resolve_admin(&unknown).await.expect("resolve").is_none());
+
+    // malformed values never reach the lookup
+    for value in ["", "abc", &"Z".repeat(64)] {
+        assert!(db.resolve_admin(value).await.expect("resolve").is_none());
+    }
+
+    // a revoked admin certificate stops resolving
+    db.pool()
+        .get()
+        .await
+        .expect("connection")
+        .execute(
+            "UPDATE tenant_data.admin_certificate SET revoked_at = now() WHERE fingerprint = $1",
+            &[&admin],
+        )
+        .await
+        .expect("revoke");
+    assert!(db.resolve_admin(&admin).await.expect("resolve").is_none());
+}
+
+#[tokio::test]
+async fn a_device_certificate_is_not_an_admin_certificate() {
+    let Some(db) = connect().await else {
+        return eprintln!("skipped: no database");
+    };
+    db.migrate(&migration_dir()).await.expect("migrate");
+
+    let (tenant, device) = seed_tenant_with_device(&db).await;
+    let device_fingerprint = format!("{:064x}", Uuid::new_v4().as_u128());
+    db.pool()
+        .get()
+        .await
+        .expect("connection")
+        .execute(
+            "UPDATE tenant_data.device SET certificate_fingerprint = $1 WHERE id = $2",
+            &[&device_fingerprint, &device],
+        )
+        .await
+        .expect("device fingerprint");
+
+    // the device resolves as a device ...
+    assert!(db
+        .active_consent_version(tenant, device, "security_event")
+        .await
+        .is_ok());
+    // ... but not as an operator
+    assert!(
+        db.resolve_admin(&device_fingerprint)
+            .await
+            .expect("resolve")
+            .is_none(),
+        "a device certificate must never resolve as an admin"
+    );
+}

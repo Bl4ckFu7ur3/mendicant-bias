@@ -324,6 +324,91 @@ impl Database {
         Ok(case_id)
     }
 
+    // ------------------------------------------------------------ consent
+
+    /// Consent rows of one device, read under the tenant context.
+    pub async fn list_consents(
+        &self,
+        tenant_id: Uuid,
+        device_id: Uuid,
+    ) -> Result<Vec<crate::consent::ConsentState>> {
+        let mut client = self.connection().await?;
+        let transaction = client.transaction().await?;
+        set_tenant(&transaction, tenant_id).await?;
+        let rows = transaction
+            .query(
+                "SELECT category, enabled, version, set_by, updated_at, revoked_at, expires_at
+                   FROM tenant_data.consent
+                  WHERE tenant_id = $1 AND device_id = $2
+                  ORDER BY category",
+                &[&tenant_id, &device_id],
+            )
+            .await?;
+        transaction.commit().await?;
+        Ok(rows
+            .iter()
+            .map(crate::consent::ConsentState::from_row)
+            .collect())
+    }
+
+    /// Set consent for a device and category through the database function, which
+    /// writes the audit event in the same transaction.
+    pub async fn set_consent(
+        &self,
+        tenant_id: Uuid,
+        device_id: Uuid,
+        category: &str,
+        enabled: bool,
+        version: i32,
+        set_by: &str,
+    ) -> Result<crate::consent::ConsentState> {
+        let mut client = self.connection().await?;
+        let transaction = client.transaction().await?;
+        set_tenant(&transaction, tenant_id).await?;
+
+        // the function raises for a foreign device, an unknown category or a
+        // non-positive version; those surface as database errors and are never
+        // echoed to the caller
+        let row = transaction
+            .query_one(
+                "SELECT version, enabled, updated_at FROM tenant_data.set_consent($1,$2,$3,$4,$5,$6)",
+                &[&tenant_id, &device_id, &category, &enabled, &version, &set_by],
+            )
+            .await?;
+
+        let state = crate::consent::ConsentState {
+            category: category.to_string(),
+            enabled: row.get("enabled"),
+            version: row.get("version"),
+            set_by: set_by.to_string(),
+            updated_at: row.get("updated_at"),
+            revoked_at: None,
+            expires_at: None,
+        };
+        transaction.commit().await?;
+        Ok(state)
+    }
+
+    /// Resolve an admin certificate fingerprint to its tenant and role.
+    pub async fn resolve_admin(&self, fingerprint: &str) -> Result<Option<(Uuid, String)>> {
+        if !crate::identity::is_sha256_hex(fingerprint) {
+            return Ok(None);
+        }
+        let client = match self.pool().get().await {
+            Ok(client) => client,
+            Err(_) => return Err(Error::Database("pool unavailable".to_string())),
+        };
+        let rows = client
+            .query(
+                "SELECT tenant_id, role FROM tenant_data.resolve_admin($1)",
+                &[&fingerprint],
+            )
+            .await?;
+        Ok(rows
+            .first()
+            .map(|row| (row.get("tenant_id"), row.get::<_, String>("role"))))
+    }
+
     async fn connection(&self) -> Result<deadpool_postgres::Client> {
         self.pool
             .get()
