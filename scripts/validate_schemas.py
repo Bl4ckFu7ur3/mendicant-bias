@@ -21,6 +21,11 @@ def load_json(path: Path):
 def main() -> int:
     schemas = {
         "host-inventory": load_json(SCHEMA_DIR / "host-inventory.schema.json"),
+        # Phase 3 API contracts
+        "incident-create": load_json(SCHEMA_DIR / "incidents" / "incident-report.create.schema.json"),
+        "incident-accepted": load_json(SCHEMA_DIR / "incidents" / "incident-report.accepted.schema.json"),
+        "pagination-page": load_json(SCHEMA_DIR / "common" / "pagination-page.schema.json"),
+        "intelligence-public": load_json(SCHEMA_DIR / "intelligence" / "intelligence-record.public.schema.json"),
         "finding": load_json(SCHEMA_DIR / "finding.schema.json"),
         "vuln-report": load_json(SCHEMA_DIR / "vuln-report.schema.json"),
     }

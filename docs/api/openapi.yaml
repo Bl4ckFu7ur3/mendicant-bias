@@ -1,0 +1,478 @@
+openapi: 3.1.2
+info:
+  title: Mendicant Bias Intelligence API
+  version: 0.1.0-alpha
+  description: >-
+    Draft contract for Slice C (device enrollment, incident intake, research workflow)
+    and Slice D (read-only approved intelligence feed). This is an implementation
+    contract, not evidence that these endpoints currently exist or are production-ready.
+servers:
+  - url: https://api.example.invalid
+    description: Placeholder only; replace in deployment-specific configuration.
+tags:
+  - name: enrollment
+  - name: incidents
+  - name: research
+  - name: intelligence
+paths:
+  /v1/device-enrollments:
+    post:
+      tags: [enrollment]
+      summary: Create a single-use device enrollment invitation
+      description: Human tenant administrator only. Store only a hash of the invitation secret.
+      security:
+        - HumanBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnrollmentCreateRequest'
+      responses:
+        '201':
+          description: Invitation created. The one-time secret is returned only once.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnrollmentCreateResponse'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        'default': {$ref: '#/components/responses/Problem'}
+  /v1/device-enrollments/claim:
+    post:
+      tags: [enrollment]
+      summary: Claim an enrollment invitation and request a proof-of-possession challenge
+      description: Publicly reachable but heavily rate-limited. Accepts public key material only, never private JWK fields.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnrollmentClaimRequest'
+      responses:
+        '200':
+          description: Challenge issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnrollmentChallenge'
+        '400': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        'default': {$ref: '#/components/responses/Problem'}
+  /v1/device-enrollments/complete:
+    post:
+      tags: [enrollment]
+      summary: Complete enrollment by proving possession of the registered private key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnrollmentCompleteRequest'
+      responses:
+        '201':
+          description: Device identity activated. Token issuance depends on the selected authorization provider.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnrollmentCompleteResponse'
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Problem'}
+        'default': {$ref: '#/components/responses/Problem'}
+  /v1/devices/me/consents:
+    get:
+      tags: [enrollment]
+      summary: Read the authenticated device's server-side consent state
+      security:
+        - DeviceDPoP: []
+          DPoPProof: []
+      responses:
+        '200':
+          description: Active category consent states.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsentCollection'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        'default': {$ref: '#/components/responses/Problem'}
+  /v1/admin/devices/{device_id}/consents/{category}:
+    put:
+      tags: [enrollment]
+      summary: Set or revoke consent for one device and category
+      security:
+        - HumanBearer: []
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - name: category
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [security_event, process_metadata, network_metadata, package_inventory]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConsentUpdateRequest'
+      responses:
+        '200':
+          description: Consent state updated and version incremented.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsentState'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        'default': {$ref: '#/components/responses/Problem'}
+  /v1/admin/devices/{device_id}/revoke:
+    post:
+      tags: [enrollment]
+      summary: Revoke a device identity
+      security:
+        - HumanBearer: []
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '204': {description: Device revoked; credentials are no longer accepted.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        'default': {$ref: '#/components/responses/Problem'}
+  /v1/incidents:
+    post:
+      tags: [incidents]
+      summary: Submit a minimized, consented incident report
+      description: Device identity and tenant are derived from validated credentials, never the request body. Reports enter private quarantine and are never directly published.
+      security:
+        - DeviceDPoP: []
+          DPoPProof: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, minLength: 16, maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '../../schemas/incidents/incident-report.create.schema.json'
+      responses:
+        '202':
+          description: Report accepted into private intake/quarantine.
+          content:
+            application/json:
+              schema:
+                $ref: '../../schemas/incidents/incident-report.accepted.schema.json'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '413': {$ref: '#/components/responses/Problem'}
+        '415': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        'default': {$ref: '#/components/responses/Problem'}
+  /v1/research/cases:
+    get:
+      tags: [research]
+      summary: List tenant-visible research cases
+      security:
+        - HumanBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/PageSize'}
+      responses:
+        '200':
+          description: Tenant-scoped research case page.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResearchCasePage'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        'default': {$ref: '#/components/responses/Problem'}
+  /v1/research/cases/{case_id}:
+    get:
+      tags: [research]
+      summary: Read one tenant-visible research case
+      security:
+        - HumanBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/CaseId'}
+      responses:
+        '200': {description: Research case representation.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        'default': {$ref: '#/components/responses/Problem'}
+  /v1/research/cases/{case_id}/transitions:
+    post:
+      tags: [research]
+      summary: Request an allowed research-case transition
+      security:
+        - HumanBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/CaseId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResearchTransitionRequest'
+      responses:
+        '200': {description: Transition applied and audited.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Problem'}
+        'default': {$ref: '#/components/responses/Problem'}
+  /v1/research/cases/{case_id}/approvals:
+    post:
+      tags: [research]
+      summary: Record one curator approval for publication review
+      description: Actor identity and role are derived from validated human identity. Two distinct curator principals are required before publication.
+      security:
+        - HumanBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/CaseId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalRequest'
+      responses:
+        '201': {description: Approval recorded; may or may not satisfy two-person rule.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Problem'}
+        'default': {$ref: '#/components/responses/Problem'}
+  /v1/intelligence/records:
+    get:
+      tags: [intelligence]
+      summary: List approved public intelligence records
+      description: Returns only explicitly published public DTOs. No tenant, device, private incident, or internal evidence fields.
+      security:
+        - DeviceDPoP: []
+          DPoPProof: []
+      parameters:
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/PageSize'}
+        - name: status
+          in: query
+          required: false
+          schema: {type: string, enum: [approved, superseded, revoked], default: approved}
+      responses:
+        '200':
+          description: Cursor-paginated public intelligence records.
+          content:
+            application/json:
+              schema:
+                $ref: '../../schemas/common/pagination-page.schema.json'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        'default': {$ref: '#/components/responses/Problem'}
+  /v1/intelligence/records/{record_id}:
+    get:
+      tags: [intelligence]
+      summary: Read one approved public intelligence record
+      security:
+        - DeviceDPoP: []
+          DPoPProof: []
+      parameters:
+        - name: record_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Public intelligence DTO.
+          content:
+            application/json:
+              schema:
+                $ref: '../../schemas/intelligence/intelligence-record.public.schema.json'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        'default': {$ref: '#/components/responses/Problem'}
+components:
+  securitySchemes:
+    DeviceDPoP:
+      type: http
+      scheme: DPoP
+      description: >-
+        DPoP-bound access token (RFC 9449), sent as "Authorization: DPoP <token>".
+        bearerFormat is deliberately absent: OpenAPI 3.1 only allows it for
+        scheme=bearer.
+      description: Short-lived access token bound to the device key via cnf.jkt; only if RFC 9449-compatible authorization provider is selected.
+    DPoPProof:
+      type: apiKey
+      in: header
+      name: DPoP
+      description: RFC 9449 proof JWT for each protected device request.
+    HumanBearer:
+      type: http
+      scheme: bearer
+      description: Human OIDC access token; validate issuer, audience, expiry and token integrity via JWT verification or provider introspection, then load roles from trusted server-side authorization data.
+  parameters:
+    DeviceId:
+      name: device_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    CaseId:
+      name: case_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      schema: {type: string, maxLength: 2048}
+    PageSize:
+      name: page_size
+      in: query
+      required: false
+      schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+  responses:
+    Problem:
+      description: RFC 9457 problem details.
+      content:
+        application/problem+json:
+          schema:
+            type: object
+            required: [type, title, status]
+            properties:
+              type: {type: string, format: uri-reference}
+              title: {type: string}
+              status: {type: integer}
+              detail: {type: string}
+              instance: {type: string, format: uri-reference}
+    Unauthorized:
+      description: Missing or invalid authentication/proof.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/responses/Problem/content/application~1problem+json/schema'}
+    Forbidden:
+      description: Authenticated principal lacks permission or consent.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/responses/Problem/content/application~1problem+json/schema'}
+    NotFound:
+      description: Resource not found or concealed across tenant boundaries.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/responses/Problem/content/application~1problem+json/schema'}
+    RateLimited:
+      description: Rate limit exceeded. Include Retry-After when useful.
+      headers:
+        Retry-After:
+          schema: {type: integer, minimum: 1}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/responses/Problem/content/application~1problem+json/schema'}
+
+  schemas:
+    EnrollmentCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [device_label, expires_in_minutes]
+      properties:
+        device_label: {type: string, minLength: 1, maxLength: 80}
+        expires_in_minutes: {type: integer, minimum: 5, maximum: 60}
+    EnrollmentCreateResponse:
+      type: object
+      additionalProperties: false
+      required: [enrollment_id, invitation_secret, expires_at]
+      properties:
+        enrollment_id: {type: string, format: uuid}
+        invitation_secret: {type: string, minLength: 32, maxLength: 256, description: One-time secret; displayed only in this response.}
+        expires_at: {type: string, format: date-time}
+    EnrollmentClaimRequest:
+      type: object
+      additionalProperties: false
+      required: [invitation_secret, public_jwk]
+      properties:
+        invitation_secret: {type: string, minLength: 32, maxLength: 256, writeOnly: true}
+        public_jwk:
+          type: object
+          description: Public JWK only. Reject private members such as d, p, q, dp, dq, qi, and oth.
+          additionalProperties: true
+        client_nonce: {type: string, minLength: 16, maxLength: 128}
+    EnrollmentChallenge:
+      type: object
+      additionalProperties: false
+      required: [enrollment_id, challenge, expires_at]
+      properties:
+        enrollment_id: {type: string, format: uuid}
+        challenge: {type: string, minLength: 32, maxLength: 256}
+        expires_at: {type: string, format: date-time}
+    EnrollmentCompleteRequest:
+      type: object
+      additionalProperties: false
+      required: [enrollment_id, challenge_signature]
+      properties:
+        enrollment_id: {type: string, format: uuid}
+        challenge_signature: {type: string, minLength: 32, maxLength: 2048}
+    EnrollmentCompleteResponse:
+      type: object
+      additionalProperties: false
+      required: [device_id, status, token_issuer]
+      properties:
+        device_id: {type: string, format: uuid}
+        status: {const: active}
+        token_issuer: {type: string, format: uri}
+    ConsentUpdateRequest:
+      type: object
+      additionalProperties: false
+      required: [enabled, reason]
+      properties:
+        enabled: {type: boolean}
+        reason: {type: string, minLength: 3, maxLength: 500}
+        expires_at: {type: [string, 'null'], format: date-time}
+    ConsentState:
+      type: object
+      additionalProperties: false
+      required: [category, enabled, version, updated_at]
+      properties:
+        category: {type: string}
+        enabled: {type: boolean}
+        version: {type: integer, minimum: 1}
+        updated_at: {type: string, format: date-time}
+    ConsentCollection:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ConsentState'}
+    ResearchTransitionRequest:
+      type: object
+      additionalProperties: false
+      required: [target_state, rationale]
+      properties:
+        target_state:
+          enum: [triaged, researching, validation_pending, curator_review, approved, rejected, needs_more_evidence]
+        rationale: {type: string, minLength: 3, maxLength: 1000}
+        evidence_refs: {type: array, maxItems: 20, items: {type: string, maxLength: 200}}
+    ApprovalRequest:
+      type: object
+      additionalProperties: false
+      required: [decision, rationale]
+      properties:
+        decision: {enum: [approve, reject, request_changes]}
+        rationale: {type: string, minLength: 3, maxLength: 1000}
+    ResearchCasePage:
+      type: object
+      additionalProperties: false
+      required: [items, page_size]
+      properties:
+        items: {type: array, items: {type: object}}
+        next_cursor: {type: [string, 'null'], maxLength: 2048}
+        page_size: {type: integer, minimum: 1, maximum: 100}
+

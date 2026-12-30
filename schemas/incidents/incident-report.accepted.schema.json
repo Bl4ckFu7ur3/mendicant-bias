@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Bl4ckFu7ur3/mendicant-bias/schemas/incidents/incident-report.accepted.schema.json",
+  "title": "Incident report receipt",
+  "description": "Opaque receipt for an accepted report. Deliberately carries no tenant, device or case identifier.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "incident_id",
+    "status",
+    "received_at"
+  ],
+  "properties": {
+    "incident_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "quarantined"
+      ]
+    },
+    "received_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "duplicate": {
+      "type": "boolean",
+      "description": "True when the idempotency key or the content hash matched an existing report."
+    }
+  }
+}
