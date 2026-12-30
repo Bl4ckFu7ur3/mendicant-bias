@@ -99,4 +99,30 @@ cargo run -p mendicant-agent -- --max-packages 20000
 
 The agent invokes only fixed, read-only package-query commands by absolute path; it does not invoke a shell. Collectors run with a cleared environment — only `LC_ALL=C`, `LANG=C` and `PATH` are set — so a wrapper cannot redirect the package database via `DPKG_ADMINDIR`, `rpm` configuration paths or `HOME`, and locale-dependent output stays stable. Dpkg inventory includes packages whose dpkg status is `installed`; RPM inventory uses `rpm -qa`. Package enumeration is capped at 100,000 records by default, command output is capped at 32 MiB, and the whole package-query interaction (process exit plus stdout capture) is bounded by a 15-second deadline. The agent reports when package enumeration is unavailable or truncated. The output contract is documented in [host-inventory.schema.json](schemas/host-inventory.schema.json).
 
-The inventory is printed to stdout and is not transmitted anywhere. Package names and versions can reveal details about a host, so operators should review output before sharing it.
+The inventory is printed to stdout and is not transmitted anywhere. Package names and versions can reveal details of a host, so operators should review output before sharing it.
+
+### Advisory matching (Phase 2, pre-alpha)
+
+`vuln-check` matches the local inventory against OSV advisories and enriches the
+result with the CISA KEV catalogue.
+
+```bash
+# Default: offline, cache only. Nothing leaves the machine.
+cargo run -p mendicant-agent -- vuln-check
+
+# Show the exact payload that would be sent, then stop.
+cargo run -p mendicant-agent -- vuln-check --dry-run
+
+# Explicit opt-in: query osv.dev. Only this path opens a socket.
+cargo run -p mendicant-agent -- vuln-check --online --cache-dir ~/.cache/mendicant-bias
+```
+
+Every finding carries one of four states — `affected`, `not_affected`,
+`no_known_match`, `unknown` — plus a `stale` flag, a reason code and a rationale.
+An empty source answer is never reported as `not_affected`, an unmapped
+distribution is never reported as anything but `unknown`, and offline without a
+cached answer says so instead of pretending the system is clean.
+
+The output contract is [vuln-report.schema.json](schemas/vuln-report.schema.json).
+How the matching decides, and what is deliberately not implemented, is recorded in
+[docs/PHASE_2_IMPLEMENTATION.md](docs/PHASE_2_IMPLEMENTATION.md).

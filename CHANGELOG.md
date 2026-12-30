@@ -32,3 +32,11 @@ All notable project changes are recorded here. The project is pre-alpha; version
 - Added `tests/cross-distro/` with real Debian, Ubuntu and Rocky Linux binaries and package indexes (8 scenarios).
 - Fixed: an empty `dpkg-query` result with no status database is now reported as a warning instead of a clean empty inventory.
 - Behaviour matrix gained case 13 for the missing status database.
+
+### Phase 2 — OSV/KEV matching (pre-alpha, not released)
+- Added `vuln-check` with dpkg/rpm version ordering implemented in Rust and verified against dpkg 1.23 and rpm 4.16.
+- Added the OSV query-batch adapter: batches of at most 1000, request-order mapping, per-query pagination, targeted detail fetch, retries with backoff, visible 400/429/5xx.
+- Added the CISA KEV importer with count verification, CVE format checks and duplicate detection.
+- Added a bounded, atomic, hash-verified cache and the four verdict states plus a stale flag.
+- Online mode is opt-in; `--dry-run` prints the payload and sends nothing.
+- Fixed during implementation: OSV ecosystem names carry the release (`Debian:12`), ranges outrank the `versions` list, and offline without a cached answer is `unknown` rather than `no_known_match`.

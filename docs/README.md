@@ -22,6 +22,7 @@ solche gekennzeichnet und dürfen nicht als umgesetzter Funktionsstand gelesen w
 | [decisions/ADR-0002-open-client-and-subscriptions.md](decisions/ADR-0002-open-client-and-subscriptions.md) | Client bleibt Open Source, Abos betreffen nur verwaltete Dienste | Accepted (Zielbild) |
 | [decisions/ADR-0003-signed-protection-bundles.md](decisions/ADR-0003-signed-protection-bundles.md) | Signierte Bundles erst nach Review-/Key-Design | Proposed |
 | [decisions/ADR-0004-incident-data-minimization.md](decisions/ADR-0004-incident-data-minimization.md) | Datenminimierung bei Vorfallmeldungen | Proposed |
+| [decisions/ADR-0005-http-and-hashing-dependencies.md](decisions/ADR-0005-http-and-hashing-dependencies.md) | HTTPS-Client (ureq/rustls) und SHA-256 für Phase 2 | Accepted |
 | [DECISIONS.md](DECISIONS.md) | Frühe Architekturentscheidungen des Agents | umgesetzt |
 
 ## Phase 1 — Linux-Agent
@@ -42,6 +43,7 @@ solche gekennzeichnet und dürfen nicht als umgesetzter Funktionsstand gelesen w
 | [PHASE_2_SPEC.md](PHASE_2_SPEC.md) | Spezifikation, Testplan T-01…T-16, OSV-Vertrag, Stale-Regeln, aufgelöste offene Fragen | verbindlich |
 | [PHASE_2_DECISIONS.md](PHASE_2_DECISIONS.md) | Entscheidungsprotokoll zu Quellen, Mapping, Cache, Zuständen, Datenschutz, Signierung | verbindlich |
 | [PHASE_2_EXECUTION_PLAN.md](PHASE_2_EXECUTION_PLAN.md) | Schrittfolge und Abnahmekriterien der Implementierung | verbindlich |
+| [PHASE_2_IMPLEMENTATION.md](PHASE_2_IMPLEMENTATION.md) | Was implementiert ist, Teststatus T-01…T-16, Grenzen | umgesetzt, nicht freigegeben |
 
 ## Grenze
 

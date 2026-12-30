@@ -4,6 +4,7 @@
 **Development state:** pre-alpha  
 **Current milestone:** Phase 1 — Linux read-only inventory  
 **Current package version:** `mendicant-agent 0.1.0` (development version, not a stable release)
+**Phase 2:** implemented and locally tested, **not released** — see [PHASE_2_IMPLEMENTATION.md](PHASE_2_IMPLEMENTATION.md)
 
 ## Completed
 
