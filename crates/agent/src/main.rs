@@ -11,6 +11,9 @@ const SCHEMA_VERSION: &str = "0.1.0";
 const DEFAULT_MAX_PACKAGES: usize = 100_000;
 const MAX_COMMAND_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
+/// dpkg's default administration directory. Used only to distinguish "no
+/// packages installed" from "the package database is not there at all".
+const DPKG_STATUS_DATABASE: &str = "/var/lib/dpkg/status";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 struct PackageRecord {
@@ -279,7 +282,18 @@ fn collect_packages(max_packages: usize) -> PackageInventory {
     match run_read_only_command(&["/usr/bin/dpkg-query", "/bin/dpkg-query"], &dpkg_args) {
         Ok(Some(bytes)) => {
             let output = String::from_utf8_lossy(&bytes);
-            return parse_dpkg_output(&output, max_packages);
+            let mut inventory = parse_dpkg_output(&output, max_packages);
+            // dpkg-query exits successfully and prints nothing when the status
+            // database is missing. Reporting that as "no packages installed"
+            // would turn into a false "nothing is affected" verdict later, so
+            // an empty result without a status database is reported as unknown
+            // data instead of a clean empty inventory.
+            if inventory.count == 0 && !Path::new(DPKG_STATUS_DATABASE).is_file() {
+                inventory.warning = Some(format!(
+                    "dpkg status database not found at {DPKG_STATUS_DATABASE}; the empty inventory is not a statement about installed packages"
+                ));
+            }
+            return inventory;
         }
         Err(error) => {
             return PackageInventory {

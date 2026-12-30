@@ -37,6 +37,8 @@ It is **not** intended to scan third-party systems, deploy exploit code, provide
 - [Documentation index](docs/README.md)
 - [Threat model](docs/THREAT_MODEL.md)
 - [Roadmap](docs/ROADMAP.md)
+- [Phase 1 validation record](docs/PHASE_1_VALIDATION.md)
+- [Cross-distribution results](docs/CROSS_DISTRO_RESULTS.md)
 - [Phase 2 specification — OSV/KEV matching](docs/PHASE_2_SPEC.md)
 - [Phase 2 decisions](docs/PHASE_2_DECISIONS.md)
 - [Phase 2 execution plan](docs/PHASE_2_EXECUTION_PLAN.md)
