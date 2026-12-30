@@ -7,6 +7,15 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod cache;
+mod distro;
+mod http;
+mod kev;
+mod osv;
+mod pipeline;
+mod version;
+mod vulncheck;
+
 const SCHEMA_VERSION: &str = "0.1.0";
 const DEFAULT_MAX_PACKAGES: usize = 100_000;
 const MAX_COMMAND_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
@@ -334,10 +343,6 @@ fn collect_packages(max_packages: usize) -> PackageInventory {
     }
 }
 
-fn parse_args() -> Result<Args, String> {
-    parse_args_from(env::args().skip(1))
-}
-
 fn parse_args_from<I>(arguments: I) -> Result<Args, String>
 where
     I: IntoIterator<Item = String>,
@@ -412,7 +417,13 @@ fn build_inventory(args: &Args) -> HostInventory {
 }
 
 fn main() {
-    match parse_args() {
+    let mut raw: Vec<String> = env::args().skip(1).collect();
+    if raw.first().map(String::as_str) == Some("vuln-check") {
+        raw.remove(0);
+        std::process::exit(run_vuln_check(raw));
+    }
+
+    match parse_args_from(raw) {
         Ok(args) => match serde_json::to_string_pretty(&build_inventory(&args)) {
             Ok(json) => println!("{json}"),
             Err(error) => {
@@ -425,6 +436,151 @@ fn main() {
             std::process::exit(2);
         }
     }
+}
+
+/// Phase 2 entry point: match the local package inventory against advisories.
+///
+/// Default mode is offline and cache-only. `--online` is the only path that
+/// touches the network, and `--dry-run` prints the exact payload first.
+fn run_vuln_check(arguments: Vec<String>) -> i32 {
+    let mut options = pipeline::Options::default();
+    let mut cache_dir: Option<String> = None;
+    let mut max_packages = DEFAULT_MAX_PACKAGES;
+    let mut json_only = false;
+
+    let mut iter = arguments.into_iter();
+    while let Some(argument) = iter.next() {
+        match argument.as_str() {
+            "--online" => options.online = true,
+            "--dry-run" => {
+                options.dry_run = true;
+                options.online = true;
+            }
+            "--refresh" => options.refresh = true,
+            "--json" => json_only = true,
+            "--cache-dir" => match iter.next() {
+                Some(value) => cache_dir = Some(value),
+                None => {
+                    eprintln!("error: --cache-dir requires a path");
+                    return 2;
+                }
+            },
+            "--max-age-seconds" => match iter.next().and_then(|value| value.parse::<u64>().ok()) {
+                Some(value) => options.max_age_seconds = value,
+                None => {
+                    eprintln!("error: --max-age-seconds requires a number");
+                    return 2;
+                }
+            },
+            "--max-packages" => match iter.next().and_then(|value| value.parse::<usize>().ok()) {
+                Some(value) if (1..=DEFAULT_MAX_PACKAGES).contains(&value) => max_packages = value,
+                _ => {
+                    eprintln!("error: --max-packages must be between 1 and {DEFAULT_MAX_PACKAGES}");
+                    return 2;
+                }
+            },
+            "--help" | "-h" => {
+                println!(
+                    "mendant-agent vuln-check [--online] [--dry-run] [--refresh]\n\
+                     \n  --online           query osv.dev (default: cache only, nothing leaves this host)\n  --dry-run          print the exact query payload and stop\n  --refresh          ignore cached advisory indexes\n  --cache-dir DIR    where cached advisories live\n  --max-age-seconds N  freshness limit (default {})\n  --max-packages N   limit the inventory\n  --json             only print JSON (no human summary)",
+                    cache::DEFAULT_MAX_AGE_SECONDS
+                );
+                return 0;
+            }
+            other => {
+                eprintln!("error: unknown argument '{other}'; use --help");
+                return 2;
+            }
+        }
+    }
+
+    let inventory = collect_inventory(max_packages);
+    let packages: Vec<pipeline::PackageRef> = inventory
+        .packages
+        .iter()
+        .map(|record| pipeline::PackageRef {
+            name: record.name.clone(),
+            version: record.version.clone(),
+            architecture: record.architecture.clone(),
+        })
+        .collect();
+    let manager = inventory.manager.unwrap_or("none");
+    let release = distro::OsRelease::read_default_path();
+    let root = cache_dir.unwrap_or_else(default_cache_dir);
+    let cache = cache::Cache::new(root);
+    let transport = http::HttpsTransport::new();
+    let client = osv::OsvClient::new(transport, pipeline::OSV_BASE_URL);
+
+    let outcome = pipeline::run(
+        &cache,
+        &client,
+        &packages,
+        &release,
+        manager,
+        &options,
+        cache::now_unix(),
+    );
+
+    if let Some(preview) = outcome.preview {
+        match serde_json::to_string_pretty(&preview) {
+            Ok(json) => println!("{json}"),
+            Err(error) => {
+                eprintln!("error: could not serialize payload preview: {error}");
+                return 1;
+            }
+        }
+        eprintln!(
+            "dry run: {} queries would be sent to {}; nothing was transmitted",
+            preview.queries.len(),
+            preview.endpoint
+        );
+        return 0;
+    }
+
+    let report = &outcome.report;
+    if !json_only {
+        eprintln!(
+            "check complete: {} packages, {} advisories, {} affected, {} not affected, {} without match, {} unknown, {} stale",
+            report.summary.packages_checked,
+            report.summary.advisories_considered,
+            report.summary.affected,
+            report.summary.not_affected,
+            report.summary.no_known_match,
+            report.summary.unknown,
+            report.summary.stale
+        );
+        if let Some(issue) = &report.mapping_issue {
+            eprintln!("note: {} — {}", issue.code, issue.detail);
+        }
+    }
+    match serde_json::to_string_pretty(report) {
+        Ok(json) => {
+            println!("{json}");
+            0
+        }
+        Err(error) => {
+            eprintln!("error: could not serialize report: {error}");
+            1
+        }
+    }
+}
+
+fn collect_inventory(max_packages: usize) -> PackageInventory {
+    let args = Args {
+        include_packages: true,
+        max_packages,
+    };
+    build_inventory(&args).package_inventory
+}
+
+fn default_cache_dir() -> String {
+    if let Ok(base) = env::var("XDG_CACHE_HOME") {
+        if !base.is_empty() {
+            return format!("{base}/mendicant-bias");
+        }
+    }
+    let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    format!("{home}/.cache/mendicant-bias")
 }
 
 #[cfg(test)]
