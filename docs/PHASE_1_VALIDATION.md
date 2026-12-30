@@ -31,7 +31,7 @@ Environment: CachyOS (Arch-based, kernel 7.4.0), Rust 1.101.0 stable with `rustf
 | Check | Command | Result |
 |---|---|---|
 | Formatting | `cargo fmt --all -- --check` | pass (after fixing one unformatted `rpm_args` array literal) |
-| Tests | `cargo test --workspace` | pass — 11 tests |
+| Tests | `cargo test --workspace` | pass — 13 tests |
 | Lints | `cargo clippy --workspace --all-targets -- -D warnings` | pass, no warnings |
 | Release build | `cargo build --workspace --release` | pass |
 | Lockfile | `cargo generate-lockfile` | `Cargo.lock` generated and committed |
@@ -63,6 +63,8 @@ The matrix runs the real release binary inside a `bubblewrap` namespace whose `/
 | 8 | No package manager at all | warning, `manager: null` | pass |
 | 9 | dpkg and rpm both present | dpkg takes precedence | pass |
 | 10 | Malformed lines, blank lines, `+`/`:`/`~` in identifiers | malformed lines dropped, valid rows kept | pass |
+| 11 | `/etc/os-release` and the kernel release are unreadable | report still emitted, both metadata fields `null`, no crash | pass |
+| 12 | Caller exports `DPKG_ADMINDIR` and `LC_ALL=de_DE.UTF-8` | collector sees `unset` and `C` — no inheritance | pass |
 
 Every JSON output in the matrix was additionally validated against `schemas/host-inventory.schema.json`.
 
@@ -98,6 +100,46 @@ Every JSON output in the matrix was additionally validated against `schemas/host
 ### Remaining risk (documented, not fixed)
 
 `child.kill()` signals only the direct child. A descendant of a collector wrapper can survive the timeout as an orphan until it finishes on its own. Real `dpkg-query` and `rpm` do not fork, so this does not affect a stock system; it matters only if the absolute path is replaced by a wrapper script. Fixing it would require putting the child in its own process group and signalling the group, which needs either a `libc` dependency or `unsafe` FFI — a larger decision than this increment warrants. The agent itself no longer waits for such a process.
+
+## Audit pass (2026-12-30)
+
+A second, adversarial pass over the published tree found one real defect and three gaps in the verification chain.
+
+### A1 — Collectors inherited the caller's environment (fixed)
+
+`Command::new(executable)` passed the whole parent environment to `dpkg-query` and `rpm`. Proven in an isolated namespace: with `DPKG_ADMINDIR` set by the caller, the stub collector received the value verbatim. Consequences:
+
+- `DPKG_ADMINDIR` redirects which package database is read, so a wrapper script, cron entry or service unit can silently substitute the inventory.
+- `HOME` matters for `rpm`, which reads `~/.rpmmacros`; `%_dbpath` there redirects the RPM database.
+- `LC_ALL`/`LANG` change message language and collation, so output is not reproducible across hosts.
+
+This is not a privilege escalation — the agent runs unprivileged — but it defeats the purpose of an inventory that later drives vulnerability verdicts: a manipulated inventory yields false `not_affected` findings.
+
+Fix: `.env_clear()` plus `.env("LC_ALL","C")`, `.env("LANG","C")`, `.env("PATH","/usr/bin:/bin")`. Regression tests `collector_does_not_inherit_the_caller_environment` and `collector_forces_a_stable_locale`; both were verified to fail against the previous implementation (`leaked|unset|de_DE.UTF-8` instead of `unset|unset|C`) and pass with the fix. Matrix case 12 covers it end to end.
+
+### A2 — CI did not check documentation or configuration (fixed)
+
+Links, YAML, TOML and shell syntax were verified by hand but not enforced. `scripts/check_project.py` now checks internal Markdown links, YAML, TOML, JSON and `bash -n` over all scripts; it runs in `make check` and in CI. Negative tests confirmed it fails on a broken link and on invalid YAML.
+
+### A3 — Dependency advisories were not gated (fixed)
+
+The audit queries were run manually. `scripts/check_advisories.py` now asks OSV for every locked crate and exits non-zero on a finding or on a failed query, as a separate CI job. Negative test: a lock entry rewritten to `time 0.1.44` produces exit 1 with `RUSTSEC-2020-0071` and `GHSA-wcg3-cvx6-7396`.
+
+### A4 — Missing-permission and missing-metadata behaviour was untested (fixed)
+
+Matrix case 11 hides `/etc/os-release` and the kernel release: the agent still emits a schema-valid report with `null` metadata instead of crashing or inventing values.
+
+### Reviewed and left unchanged
+
+- `read_pretty_name` slices `&value[1..len-1]` only when both ends are ASCII quotes, so the slice cannot split a multi-byte character.
+- The dpkg/RPM format strings carry `\\t` in Rust source, which becomes `\t` for the collector — verified byte-wise with `hexdump`, not assumed.
+- `dpkg` is tried before `rpm`; a failing dpkg does not fall back to rpm. Intended: a host with a broken dpkg should report that, not silently use a different database.
+- Truncation, record cap, output cap and the 15-second deadline behave as documented (cases 4-6).
+
+### Still not performed
+
+- Real Debian/Ubuntu and RPM-based host runs.
+- Independent review by a second person.
 
 ## Exit gate
 

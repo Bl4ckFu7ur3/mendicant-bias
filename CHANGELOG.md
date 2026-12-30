@@ -20,3 +20,10 @@ All notable project changes are recorded here. The project is pre-alpha; version
 
 - `Cargo.lock`, so the audited dependency set is reproducible.
 - Validation record `docs/PHASE_1_VALIDATION.md` with the full check matrix.
+
+### Audit follow-up
+
+- Fixed: collector subprocesses inherited the caller's environment. A wrapper could set `DPKG_ADMINDIR` (or an `rpm` config path, or `HOME` with `~/.rpmmacros`) and silently change which package database the agent reads, or set `LC_ALL` and change locale-dependent output. The collector now runs with a cleared environment and a fixed `C` locale; two regression tests and behaviour-matrix case 12 cover it.
+- Added `scripts/check_project.py`: internal Markdown links, YAML, TOML, JSON and shell syntax are now checked in CI and in `make check`.
+- Added `scripts/check_advisories.py` and a separate CI job: every locked crate is checked against OSV, and a failed query exits non-zero instead of looking green.
+- Behaviour matrix extended to 12 cases, including unreadable system metadata and caller-environment isolation.
