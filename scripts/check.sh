@@ -10,6 +10,9 @@ python3 scripts/validate_schemas.py
 printf '%s\n' '==> Check configuration and documentation'
 python3 scripts/check_project.py
 
+printf '%s\n' '==> Validate the OpenAPI contract (3.1)'
+python3 scripts/validate_openapi.py
+
 printf '%s\n' '==> Check Rust formatting'
 cargo fmt --all -- --check
 
