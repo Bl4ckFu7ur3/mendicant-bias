@@ -23,6 +23,11 @@ solche gekennzeichnet und dürfen nicht als umgesetzter Funktionsstand gelesen w
 | [decisions/ADR-0003-signed-protection-bundles.md](decisions/ADR-0003-signed-protection-bundles.md) | Signierte Bundles erst nach Review-/Key-Design | Proposed |
 | [decisions/ADR-0004-incident-data-minimization.md](decisions/ADR-0004-incident-data-minimization.md) | Datenminimierung bei Vorfallmeldungen | Proposed |
 | [decisions/ADR-0005-http-and-hashing-dependencies.md](decisions/ADR-0005-http-and-hashing-dependencies.md) | HTTPS-Client (ureq/rustls) und SHA-256 für Phase 2 | Accepted |
+| [decisions/ADR-0006-tenant-isolation.md](decisions/ADR-0006-tenant-isolation.md) | Multi-Tenancy, Schemata, RLS | Accepted |
+| [decisions/ADR-0007-retention-and-deletion.md](decisions/ADR-0007-retention-and-deletion.md) | Aufbewahrungsfristen, Löschung | **Proposed** (Fristen vorläufig) |
+| [decisions/ADR-0008-signing-and-key-custody.md](decisions/ADR-0008-signing-and-key-custody.md) | Signaturkette, Schlüsselverwahrung | **Proposed** |
+| [decisions/ADR-0009-release-channels.md](decisions/ADR-0009-release-channels.md) | Kanäle preview/candidate/stable/revoked | Accepted |
+| [decisions/ADR-0010-rollback-and-anti-downgrade.md](decisions/ADR-0010-rollback-and-anti-downgrade.md) | Rollback, Sequenzen, Anti-Replay | Accepted |
 | [DECISIONS.md](DECISIONS.md) | Frühe Architekturentscheidungen des Agents | umgesetzt |
 
 ## Phase 1 — Linux-Agent
@@ -55,6 +60,10 @@ solche gekennzeichnet und dürfen nicht als umgesetzter Funktionsstand gelesen w
 | Dokument | Inhalt | Status |
 |---|---|---|
 | [PHASE_3_ARCHITECTURE.md](PHASE_3_ARCHITECTURE.md) | Backend, Incident Intake, Research-Rollen, Signaturverteilung, Frontend, Geschäftsmodell | Spezifikation, kein Code |
+| [PHASE_3_RECONCILIATION.md](PHASE_3_RECONCILIATION.md) | Abgleich Architektur ↔ Blueprint, sieben Konflikte aufgelöst | verbindlich |
+| [PHASE_3_MVP_PLAN.md](PHASE_3_MVP_PLAN.md) | Umsetzungsplan der ersten Scheibe | übernommen |
+| [PHASE_3_TRUST_CONTRACT.md](PHASE_3_TRUST_CONTRACT.md) | Vertrauensdomänen und Invarianten | übernommen, bindend für den MVP |
+| [PHASE_3_DECISIONS_DRAFT.md](PHASE_3_DECISIONS_DRAFT.md) | Ursprünglicher Entscheidungsentwurf | nur Referenz, ersetzt durch ADR-0006…0010 |
 | [PHASE_2_IMPLEMENTATION.md](PHASE_2_IMPLEMENTATION.md) | Was implementiert ist, Teststatus T-01…T-16, Grenzen | umgesetzt, nicht freigegeben |
 
 ## Grenze
