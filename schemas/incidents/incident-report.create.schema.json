@@ -1,22 +1,23 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/Bl4ckFu7ur3/mendicant-bias/schemas/incidents/incident-report.create.schema.json",
-  "title": "Incident report submission",
-  "description": "Minimized incident report as sent by an enrolled device. No free-form logs, no file contents, no user names: every field is an allowlisted fact. Tenant and device are derived from the authenticated credential and are deliberately absent here.",
+  "$id": "https://mendicant-bias.example/schemas/incident-report.create.schema.json",
+  "title": "Incident report create request",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "schema_version",
+    "consent_version",
     "category",
-    "event_window",
-    "indicators",
-    "source_confidence",
-    "consent_version"
+    "occurred_at",
+    "summary"
   ],
   "properties": {
     "schema_version": {
-      "type": "string",
-      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+      "const": "1.0"
+    },
+    "consent_version": {
+      "type": "integer",
+      "minimum": 1
     },
     "category": {
       "type": "string",
@@ -27,23 +28,14 @@
         "package_inventory"
       ]
     },
-    "event_window": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "from",
-        "to"
-      ],
-      "properties": {
-        "from": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "to": {
-          "type": "string",
-          "format": "date-time"
-        }
-      }
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
     },
     "indicators": {
       "type": "object",
@@ -54,20 +46,39 @@
           "maxItems": 64,
           "items": {
             "type": "string",
-            "pattern": "^[a-f0-9]{32,128}$"
+            "pattern": "^(sha256:)?[a-fA-F0-9]{64}$"
           }
         },
         "packages": {
           "type": "array",
           "maxItems": 64,
           "items": {
-            "type": "string",
-            "maxLength": 200
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "version": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "ecosystem": {
+                "type": "string",
+                "maxLength": 64
+              }
+            }
           }
         },
         "ports": {
           "type": "array",
           "maxItems": 64,
+          "uniqueItems": true,
           "items": {
             "type": "integer",
             "minimum": 1,
@@ -76,29 +87,11 @@
         }
       }
     },
-    "source_confidence": {
-      "type": "number",
-      "minimum": 0,
-      "maximum": 1
-    },
-    "client_rule": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "version": {
-          "type": "integer",
-          "minimum": 0
-        }
-      }
-    },
-    "consent_version": {
-      "type": "integer",
-      "minimum": 1,
-      "description": "Must match the active server-side consent record for the category; a device cannot grant consent itself."
+    "client_event_id": {
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._:-]+$"
     }
   }
 }

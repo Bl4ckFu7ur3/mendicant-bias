@@ -81,6 +81,61 @@ feed checks. They are the test list for the implementation, not a claim about
 current behaviour. The matrix's own closing line applies: passing it is not a
 production approval.
 
+
+## Reconciliation with the confirmed schemas (2026-12-30, second supplement)
+
+The partner agent delivered `mendicant-bias-slice-cd-decision-supplement.zip`
+(SHA256 `9c7b4d25…dea6`, verified), which contains the four schema files that
+were missing from the first handoff. **My reconstruction was wrong in substance,**
+not just in detail. The originals replaced it in `schemas/`; this section records
+what differed so nothing changes silently.
+
+### incident-report.create
+
+| Field | Confirmed schema | My reconstruction | Effect |
+|---|---|---|---|
+| `schema_version` | `const "1.0"` | pattern `^\d+\.\d+\.\d+$` | incompatible: our documents would have been rejected |
+| `occurred_at` | single timestamp | `event_window {from,to}` | different meaning; the model now carries `occurred_at` |
+| `summary` | required, 1…2000 chars | absent | required field was missing entirely |
+| `client_event_id` | 16…128, pattern | absent | idempotency key was missing |
+| `indicators.packages` | **objects** (name/version/ecosystem) | plain strings | type mismatch: parsing would have failed |
+| `indicators.hashes` | `^(sha256:)?[0-9a-f]{64}$` | 32…128 hex | too permissive |
+| `source_confidence` | absent | required | field does not exist in the contract |
+| `client_rule` | absent | optional | field does not exist in the contract |
+
+Model and migration were corrected accordingly (`migrations/0002_slice_c.sql`):
+`occurred_at`, `summary`, `client_event_id`, `consent_version` added;
+`event_window_*`, `source_confidence`, `client_rule` and the old jsonb `consent`
+column dropped. The change is additive because 0001 is already applied in CI —
+rewriting an applied migration is how environments silently diverge.
+
+### incident-report.accepted
+
+`deduplicated` (confirmed) vs. my `duplicate`. Renamed, same semantics.
+
+### pagination-page
+
+Confirmed shape nests the cursor state in a `page` object
+(`page.next_cursor`, `page.has_more`, `page.limit`); my version had them flat plus
+a `page_size`. The nested shape is now authoritative.
+
+### intelligence-record.public
+
+The confirmed schema is smaller and more editorial than my projection: it carries
+`title`, `summary`, `status`, `supersedes`, `revocation_reason`, `published_at`,
+`valid_until`, `provenance`, `confidence` — and **not** `product`,
+`version_scope`, `valid_from`, `modified_at` or `freshness`. My version described
+a vulnerability record; the confirmed one describes a published intelligence item.
+The database column set in `public_intel.intelligence_record` still reflects my
+older projection and must be reconciled before Slice D produces records.
+
+### Not yet reconciled
+
+- `public_intel.intelligence_record` columns vs. the confirmed public schema
+  (own migration, Slice D).
+- `docs/PHASE_3_ACCEPTANCE_MATRIX.md` invariants C-04 (DPoP) is moot for the MVP
+  after ADR-0011; it stays listed as a later-phase requirement.
+
 ## Deviations from the blueprint
 
 | Deviation | Reason |
