@@ -1,0 +1,226 @@
+//! HTTP layer: RFC 9457 problem details, routing, and the identity extractor.
+//!
+//! Two rules shape this module:
+//!
+//! 1. **Errors are machine-readable.** Every failure is `application/problem+json`
+//!    with `type`, `title`, `status` and a stable `type` URI, so a client can branch
+//!    on the type instead of parsing prose.
+//! 2. **Identity comes from the connection, not the request.** The handler receives
+//!    a [`DeviceIdentity`] that was resolved from the verified client certificate.
+//!    There is no code path that builds an identity from a header, a query
+//!    parameter or a body field.
+
+use crate::db::Database;
+use crate::error::Error;
+use crate::identity::DeviceIdentity;
+use axum::extract::{Request, State};
+use axum::http::{header, StatusCode};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Extension, Json, Router};
+use serde::Serialize;
+use std::sync::Arc;
+
+/// The verified certificate fingerprint, put into the request by the TLS layer.
+///
+/// A newtype rather than a bare `String` so it cannot be confused with a
+/// client-supplied value.
+#[derive(Debug, Clone)]
+pub struct ClientFingerprint(pub String);
+
+#[derive(Clone)]
+pub struct AppState {
+    pub database: Database,
+}
+
+/// RFC 9457 problem document. Field names are the registered ones.
+#[derive(Debug, Serialize)]
+pub struct Problem {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub title: String,
+    pub status: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
+}
+
+impl Problem {
+    pub fn new(kind: &str, title: &str, status: u16) -> Self {
+        Self {
+            kind: format!("https://mendicant-bias.invalid/problems/{kind}"),
+            title: title.to_string(),
+            status,
+            detail: None,
+            instance: None,
+        }
+    }
+
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    pub fn missing_certificate() -> Self {
+        Self::new(
+            "missing-client-certificate",
+            "Client certificate required",
+            401,
+        )
+        .with_detail("This endpoint requires a client certificate issued by the operator CA.")
+    }
+
+    pub fn unknown_certificate() -> Self {
+        Self::new("unknown-certificate", "Certificate is not registered", 403).with_detail(
+            "The certificate is valid but no active device is bound to its fingerprint.",
+        )
+    }
+
+    pub fn not_found() -> Self {
+        Self::new("not-found", "Resource not found", 404)
+    }
+
+    pub fn payload_too_large(limit: usize) -> Self {
+        Self::new("payload-too-large", "Request body too large", 413)
+            .with_detail(format!("The request body must not exceed {limit} bytes."))
+    }
+
+    pub fn internal() -> Self {
+        // Deliberately vague: an internal error must not describe the schema, the
+        // query or the payload to the caller.
+        Self::new("internal-error", "Internal error", 500)
+    }
+
+    pub fn bad_request(detail: impl Into<String>) -> Self {
+        Self::new("bad-request", "Invalid request", 400).with_detail(detail)
+    }
+}
+
+impl IntoResponse for Problem {
+    fn into_response(self) -> Response {
+        let status = StatusCode::from_u16(self.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        (
+            status,
+            [(header::CONTENT_TYPE, "application/problem+json")],
+            Json(self),
+        )
+            .into_response()
+    }
+}
+
+impl From<Error> for Problem {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::MissingTenantContext => Problem::internal(),
+            Error::NotFound => Problem::not_found(),
+            Error::Forbidden(detail) => {
+                Problem::new("forbidden", "Forbidden", 403).with_detail(detail)
+            }
+            Error::Validation(detail) => Problem::bad_request(detail),
+            // Never echo a database error to the caller.
+            Error::Database(_) | Error::Conflict(_) => Problem::internal(),
+        }
+    }
+}
+
+/// Router for the unauthenticated surface (liveness only).
+pub fn health_router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/healthz", get(health))
+        .with_state(state)
+}
+
+async fn health() -> impl IntoResponse {
+    Json(serde_json::json!({"status": "ok"}))
+}
+
+/// Router for endpoints that require a registered device certificate.
+///
+/// The identity middleware runs first; a handler only ever sees a request that
+/// already carries a [`DeviceIdentity`] in its extensions.
+pub fn device_router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/v1/devices/me", get(current_device))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            require_device_identity,
+        ))
+        .with_state(state)
+}
+
+/// Middleware: turn the fingerprint the TLS stack verified into a device identity.
+///
+/// `Fingerprint` is inserted into the request extensions by the connection layer
+/// (`serve`), never by the client. A request that reaches this middleware without
+/// one is treated as unauthenticated.
+async fn require_device_identity(
+    State(state): State<Arc<AppState>>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let Some(fingerprint) = request
+        .extensions()
+        .get::<ClientFingerprint>()
+        .map(|value| value.0.clone())
+    else {
+        return Problem::missing_certificate().into_response();
+    };
+
+    match DeviceIdentity::resolve(&state.database, &fingerprint).await {
+        Ok(Some(identity)) => {
+            request.extensions_mut().insert(identity);
+            next.run(request).await
+        }
+        Ok(None) => Problem::unknown_certificate().into_response(),
+        Err(error) => Problem::from(error).into_response(),
+    }
+}
+
+async fn current_device(Extension(identity): Extension<DeviceIdentity>) -> impl IntoResponse {
+    Json(serde_json::json!({
+        "device_id": identity.device_id,
+        "tenant_id": identity.tenant_id,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn problem_documents_use_the_registered_field_names() {
+        let problem = Problem::unknown_certificate();
+        let json = serde_json::to_value(&problem).expect("serialize");
+        assert!(json.get("type").is_some(), "type is the RFC field name");
+        assert!(json.get("title").is_some());
+        assert_eq!(json["status"], 403);
+        assert!(json["type"].as_str().expect("type").starts_with("https://"));
+    }
+
+    #[test]
+    fn internal_errors_do_not_leak_details() {
+        let problem = Problem::from(Error::Database("sqlstate 42P01".to_string()));
+        assert_eq!(problem.status, 500);
+        assert_eq!(problem.detail, None, "a database error must not be echoed");
+    }
+
+    #[test]
+    fn validation_errors_are_client_errors() {
+        let problem = Problem::from(Error::Validation("category unknown".to_string()));
+        assert_eq!(problem.status, 400);
+        assert_eq!(problem.detail.as_deref(), Some("category unknown"));
+    }
+
+    #[test]
+    fn payload_limit_names_the_limit() {
+        let problem = Problem::payload_too_large(65_536);
+        assert_eq!(problem.status, 413);
+        assert!(problem
+            .detail
+            .as_deref()
+            .unwrap_or_default()
+            .contains("65536"));
+    }
+}
