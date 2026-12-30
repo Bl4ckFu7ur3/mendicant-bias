@@ -32,7 +32,7 @@ Out of scope for Phase 2: remediation, enrolment, community exchange, LLM featur
 | CISA KEV | `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` | exploitation in the wild (prioritisation) | daily |
 | Debian Security Tracker (optional, Phase 2b) | `https://security-tracker.debian.org/tracker/data/json` | per-distribution fix states | daily |
 
-**Relevant OSV ecosystems:** `Debian`, `Ubuntu` (if exported), `Alpine`, `Rocky Linux`, `AlmaLinux`, `openSUSE`, `SUSE`, `Red Hat` — only those with an actual export and compatible package naming.
+**OSV ecosystems under consideration:** `Debian`, `Ubuntu`, `Alpine`, `Rocky Linux`, `AlmaLinux`, `openSUSE`, `SUSE`, `Red Hat`. This list is a candidate list, not a promise: only ecosystems explicitly released in the versioned allowlist (see `docs/PHASE_2_DECISIONS.md`, decision 2) may ever produce an `affected` or `not_affected` verdict. Everything else yields `unknown` with a reason code.
 
 **Privacy consequence:** the bulk export is preferred. An API query transmits package names to a third party and is therefore **off by default**, enabled per run or persistently (`--allow-network` or a configuration key), with the exact payload shown beforehand.
 
@@ -54,12 +54,14 @@ Rules: a missing epoch is 0; `~` sorts before everything (dpkg and rpm); `+`, `.
 1. Determine the host ecosystem from the package manager: `dpkg` → `Debian` plus distribution ID from `/etc/os-release` (e.g. `ubuntu` → `Ubuntu`), `rpm` → distribution family from `/etc/os-release` (`rhel`, `centos`, `rocky`, `almalinux`, `fedora`, `opensuse*`).
 2. Name comparison is exact and case-sensitive. No fuzzy matching, no `provides` resolution in Phase 2.
 3. Compare the installed version against the advisory's `affected` ranges.
-4. Result:
+4. Result — five distinct states, see section 5 for the decision rules:
    - `affected` — name matches exactly **and** the version lies inside an affected range;
    - `not_affected` — name matches exactly **and** the version is verifiably outside every range, including fixed versions;
-   - `unknown` — everything else (name variant, uncertain distribution mapping, unresolvable range, missing version).
+   - `no_known_match` — no advisory matched at all; this is **not** a safety guarantee;
+   - `unknown` — everything else (name variant, ecosystem mapping uncertain, unparseable version, missing data);
+   - `stale` — a freshness flag that can accompany any of the above when the data used is older than the configured limit.
 
-`unknown` is a valid, expected result and must never be rounded up to `affected`.
+`unknown` and `no_known_match` are valid, expected results and must never be rounded up to `affected`, nor may an empty API result be reported as `not_affected`.
 
 ### 3.3 Distribution mapping
 
@@ -79,7 +81,7 @@ Debian and Ubuntu advisories carry distribution-specific fix states. If the host
 | `confidence` | `level`/`score`/`rationale` per the rules in section 5 |
 | `prioritization_signals[]` | `known_exploitation` (KEV), `cvss` (if present), `vendor_severity` |
 | `recommendation` | only `manual_guidance` or `package_update_recommendation`, always `requires_operator_approval: true` |
-| `valid_until` | `observed_at` + TTL (default 7 days; KEV-linked findings 2 days) |
+| `valid_until` | `observed_at` + TTL (default 7 days, KEV-linked findings 2 days; the value is configurable) |
 | `status` | `draft` until a review promotes it |
 
 Deterministic identifiers are mandatory so that the same fact keeps the same id across runs.
@@ -203,6 +205,9 @@ Targeted query (opt-in only):
 - at most 1,000 queries per request; responses come back in request order
 - response entries carry only `id` and `modified`; full records need
   `GET https://api.osv.dev/v1/vulns/{id}`
+- each result entry may carry `next_page_token`; it must be followed per query
+  until the token is empty, and the paginated pages must be attributed to the
+  original inventory index
 - `200` with an empty `results` entry means "no match", not an error
 - `400` invalid request, `429` rate limited, `5xx` server error — all three
   must be surfaced as an explicit error with no findings emitted
@@ -234,9 +239,28 @@ Revocation is planned as a signed list in Phase 3. Until then, every finding
 carries `observed_at`, `content_digest` and `valid_until`, so a stale or
 withdrawn record can be identified without trusting the local cache.
 
-## 14. Open decisions (must be answered before implementation)
+## 14. Open decisions — status after the 2026-12-30 decision record
 
-1. Does the agent keep writing **nothing** to disk (no cache, feeds via `--stdin` only), or is an opt-in cache acceptable?
-2. Which distributions are mandatory for Phase 2 (Debian 12, Ubuntu 24.04, Rocky 9 …)? This defines the test matrix.
-3. May the OSV API be used at all, or bulk exports only?
-4. Are findings signed (Phase 3) or unsigned with a digest for now?
+The four questions below were put against `docs/PHASE_2_DECISIONS.md`. Three are
+decided; one stays open because it depends on real distribution test evidence.
+
+| # | Question | Status | Resolution |
+|---|---|---|---|
+| 1 | No writes to disk, or an opt-in cache? | **decided** | A bounded local cache is part of Phase 2. It is written atomically, carries a manifest with source, fetch time and hash, and is the only way `not_affected` can ever be produced from local data. See decision 4. |
+| 2 | Which distributions are mandatory? | **open** | The release criterion is a versioned allowlist, not a fixed distro list. Which entries the allowlist may contain depends on the native distribution tests (task B of the work order). Until those exist, the allowlist stays empty and every verdict is `unknown`. |
+| 3 | May the OSV API be used, or bulk exports only? | **decided** | The API may be used, but only as an explicit opt-in (`--online`), with a payload preview before the first send. The default path is local/cache-based. See decision 6. |
+| 4 | Signed findings now or later? | **decided** | No self-built signing in Phase 2. Findings carry provenance, source ids, timestamps and content digests for reproducibility. Signed protection bundles belong to a later phase with separate key management. See decision 7. |
+
+### Divergences found and resolved
+
+| Topic | This specification said | Decision record says | Resolution |
+|---|---|---|---|
+| Result states | `affected` / `not_affected` / `unknown` | five states including `no_known_match` and `stale` | specification extended in sections 3.2 and 5 |
+| Ecosystem list | eight named ecosystems | only a released allowlist may decide | list demoted to candidates; allowlist is authoritative |
+| TTL | fixed 7 days | configurable | default 7 days, configurable |
+| Pagination | not mentioned | `next_page_token` must be followed per batch result | added to the OSV contract in section 12 |
+| KEV role | prioritisation signal | same, and explicitly not a package matcher | no conflict; wording aligned in section 12 |
+
+Nothing in this list was resolved by silently overwriting an earlier decision:
+the specification keeps its test plan T-01…T-16, and the decision record keeps
+its authority over the open questions.
