@@ -57,9 +57,11 @@ jobs:
         working-directory: services/intelligence-api
         run: cargo fmt --all -- --check
 
-      - name: Test
+      # Unit tests need no database; the integration tests do, so they run after
+      # the schema and the non-superuser role exist.
+      - name: Unit tests
         working-directory: services/intelligence-api
-        run: cargo test
+        run: cargo test --lib
 
       - name: Clippy
         working-directory: services/intelligence-api
@@ -74,7 +76,7 @@ jobs:
 
       - name: Tenant isolation against a real database
         working-directory: services/intelligence-api
-        run: cargo test --test tenant_isolation -- --nocapture
+        run: cargo test -- --nocapture
 
       - name: SQL isolation probe
         run: psql "$MB_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/isolation_probe.sql
