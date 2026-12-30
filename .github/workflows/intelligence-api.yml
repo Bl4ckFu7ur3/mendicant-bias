@@ -46,6 +46,9 @@ jobs:
       MB_DATABASE_URL: "host=localhost port=5432 user=postgres password=postgres dbname=mendicant"
       MB_OWNER_DATABASE_URL: "host=localhost port=5432 user=postgres password=postgres dbname=mendicant"
       MB_TEST_DATABASE_URL: "host=localhost port=5432 user=mb_probe password=probe dbname=mendicant"
+      # own database for the legacy-quarantine probe: it starts from 0001 and needs
+      # a clean schema of its own
+      MB_QUARANTINE_DATABASE_URL: "host=localhost port=5432 user=postgres password=postgres dbname=quarantine_probe"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -83,3 +86,11 @@ jobs:
 
       - name: Slice C invariants (consent history, enrollment, tenant FK, RLS)
         run: psql "$MB_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/slice_c_probe.sql
+
+      # The review's point: a migration that runs is not proof the composite FK is
+      # validated. This builds a database that really holds a cross-tenant row and
+      # asserts that 0004 quarantines it, preserves it and validates the constraint.
+      - name: Legacy quarantine path with a real cross-tenant row
+        run: |
+          psql "$MB_DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE quarantine_probe"
+          tests/legacy_quarantine_probe.sh "$MB_QUARANTINE_DATABASE_URL"
