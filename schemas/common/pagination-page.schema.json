@@ -1,34 +1,41 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/Bl4ckFu7ur3/mendicant-bias/schemas/pagination-page.schema.json",
-  "title": "Cursor page",
-  "description": "Opaque, integrity-protected cursor. The cursor is bound to the query it was issued for; replaying it against a different query must be rejected.",
+  "$id": "https://mendicant-bias.example/schemas/pagination-page.schema.json",
+  "title": "Cursor pagination page envelope",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "items",
-    "has_more"
+    "page"
   ],
   "properties": {
     "items": {
       "type": "array",
       "items": {}
     },
-    "next_cursor": {
-      "type": [
-        "string",
-        "null"
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "has_more"
       ],
-      "maxLength": 512,
-      "description": "Opaque token; never parse it on the client."
-    },
-    "has_more": {
-      "type": "boolean"
-    },
-    "page_size": {
-      "type": "integer",
-      "minimum": 1,
-      "maximum": 100
+      "properties": {
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 2048
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      }
     }
   }
 }

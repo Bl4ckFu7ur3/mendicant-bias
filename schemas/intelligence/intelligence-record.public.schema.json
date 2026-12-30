@@ -1,22 +1,19 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/Bl4ckFu7ur3/mendicant-bias/schemas/intelligence/intelligence-record.public.schema.json",
+  "$id": "https://mendicant-bias.example/schemas/intelligence-record.public.schema.json",
   "title": "Public intelligence record",
-  "description": "Explicitly public projection. Contains no tenant, device, incident or submitter identifier and no raw evidence. Only records in review_state=approved are served.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "id",
     "schema_version",
     "kind",
-    "product",
-    "version_scope",
-    "provenance",
-    "confidence",
-    "valid_from",
-    "modified_at",
+    "title",
+    "summary",
     "published_at",
-    "freshness"
+    "status",
+    "provenance",
+    "confidence"
   ],
   "properties": {
     "id": {
@@ -24,53 +21,28 @@
       "format": "uuid"
     },
     "schema_version": {
-      "type": "string",
-      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+      "const": "1.0"
     },
     "kind": {
       "type": "string",
-      "maxLength": 64
+      "enum": [
+        "vulnerability",
+        "threat_indicator",
+        "defensive_guidance",
+        "incident_pattern"
+      ]
     },
-    "product": {
+    "title": {
       "type": "string",
-      "maxLength": 200
+      "minLength": 1,
+      "maxLength": 256
     },
-    "version_scope": {
+    "summary": {
       "type": "string",
-      "maxLength": 200
+      "minLength": 1,
+      "maxLength": 5000
     },
-    "provenance": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "source_ids",
-        "observed_at"
-      ],
-      "properties": {
-        "source_ids": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "string",
-            "maxLength": 200
-          }
-        },
-        "source_url": {
-          "type": "string",
-          "format": "uri"
-        },
-        "observed_at": {
-          "type": "string",
-          "format": "date-time"
-        }
-      }
-    },
-    "confidence": {
-      "type": "number",
-      "minimum": 0,
-      "maximum": 1
-    },
-    "valid_from": {
+    "published_at": {
       "type": "string",
       "format": "date-time"
     },
@@ -81,20 +53,68 @@
       ],
       "format": "date-time"
     },
-    "modified_at": {
-      "type": "string",
-      "format": "date-time"
-    },
-    "published_at": {
-      "type": "string",
-      "format": "date-time"
-    },
-    "freshness": {
+    "status": {
       "type": "string",
       "enum": [
-        "fresh",
-        "stale"
+        "active",
+        "superseded",
+        "revoked",
+        "expired"
       ]
+    },
+    "provenance": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source_type",
+          "reference"
+        ],
+        "properties": {
+          "source_type": {
+            "type": "string",
+            "enum": [
+              "cve",
+              "vendor_advisory",
+              "osv",
+              "cisa_kev",
+              "community_report",
+              "analyst_research"
+            ]
+          },
+          "reference": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "supersedes": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "revocation_reason": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 512
     }
   }
 }

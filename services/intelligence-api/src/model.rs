@@ -118,20 +118,35 @@ impl Consent {
     }
 }
 
-/// Minimized indicators. Every field is intentionally narrow: no free text blobs,
-/// no file contents, no command lines, no user names.
+/// Minimized indicators, shaped exactly like
+/// `schemas/incidents/incident-report.create.schema.json`.
+///
+/// Every field is intentionally narrow: no free text blobs, no file contents, no
+/// command lines, no user names. `packages` is a list of objects (name, optional
+/// version and ecosystem) because the schema the partner agent confirmed uses
+/// that shape — the earlier reconstruction assumed plain strings.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Indicators {
-    /// Hashes of binaries or files, never the files themselves.
+    /// SHA-256 hex digests, optionally prefixed with "sha256:". Never file content.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hashes: Vec<String>,
-    /// Package names with versions, if the finding is package-related.
+    /// Package identity, if the finding is package-related.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub packages: Vec<String>,
+    pub packages: Vec<IndicatorPackage>,
     /// Ports observed listening, no addresses.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<u16>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IndicatorPackage {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ecosystem: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,14 +155,20 @@ pub struct IncidentReport {
     pub tenant_id: Uuid,
     pub device_id: Uuid,
     pub category: IncidentCategory,
+    /// "1.0" — the value the confirmed request schema pins with `const`.
     pub schema_version: String,
-    pub event_window_from: DateTime<Utc>,
-    pub event_window_to: DateTime<Utc>,
-    pub indicators: Indicators,
-    pub source_confidence: f32,
-    pub consent: Consent,
-    pub status: WorkflowState,
+    /// When the device observed the event. Kept separate from `received_at` so a
+    /// skewed clock cannot masquerade as server time.
+    pub occurred_at: DateTime<Utc>,
+    /// Server receipt time; never taken from the request.
     pub received_at: DateTime<Utc>,
+    pub summary: String,
+    pub indicators: Indicators,
+    /// Client-generated, used for tenant-scoped idempotency and dedup.
+    pub client_event_id: String,
+    /// Consent version the submission was accepted under.
+    pub consent_version: i32,
+    pub status: WorkflowState,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
