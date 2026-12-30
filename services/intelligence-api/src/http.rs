@@ -147,6 +147,11 @@ impl AdminIdentity {
     pub fn may_set_consent(&self) -> bool {
         matches!(self.role.as_str(), "consent_admin" | "curator")
     }
+
+    /// Analysts may move a case; curators may approve it. Both are operators.
+    pub fn may_work_cases(&self) -> bool {
+        matches!(self.role.as_str(), "analyst" | "curator")
+    }
 }
 
 /// Admin router: operator endpoints, resolved through the admin certificate table.
@@ -155,6 +160,23 @@ pub fn admin_router(state: Arc<AppState>) -> Router {
         .route(
             "/v1/admin/devices/{device_id}/consents/{category}",
             axum::routing::put(crate::consent::set_device_consent),
+        )
+        // research: same operator identity, narrower permissions inside the handlers
+        .route(
+            "/v1/research/cases",
+            axum::routing::get(crate::research::list_cases),
+        )
+        .route(
+            "/v1/research/cases/{case_id}",
+            axum::routing::get(crate::research::get_case),
+        )
+        .route(
+            "/v1/research/cases/{case_id}/transitions",
+            axum::routing::post(crate::research::transition_case),
+        )
+        .route(
+            "/v1/research/cases/{case_id}/approvals",
+            axum::routing::post(crate::research::record_approval),
         )
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -187,9 +209,13 @@ async fn require_admin_identity(
                 role: role.clone(),
                 fingerprint,
             };
-            if !identity.may_set_consent() {
+            // The middleware only establishes *that* this is an operator. Which
+            // operator may do what is decided by each handler, because the rules
+            // differ per endpoint and a single global check would either be too
+            // broad or lock out a legitimate role.
+            if !identity.may_set_consent() && !identity.may_work_cases() {
                 return Problem::new("insufficient-role", "Insufficient role", 403)
-                    .with_detail("This certificate may not change consent.")
+                    .with_detail("This certificate has no operator permission.")
                     .into_response();
             }
             request.extensions_mut().insert(identity);

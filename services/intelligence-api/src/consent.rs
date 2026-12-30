@@ -100,6 +100,11 @@ pub async fn set_device_consent(
     Path((device_id, category)): Path<(Uuid, String)>,
     Json(update): Json<ConsentUpdate>,
 ) -> Response {
+    if !admin.may_set_consent() {
+        return Problem::new("insufficient-role", "Insufficient role", 403)
+            .with_detail("This certificate may not change consent.")
+            .into_response();
+    }
     if !CATEGORIES.contains(&category.as_str()) {
         return Problem::bad_request("unknown consent category").into_response();
     }
