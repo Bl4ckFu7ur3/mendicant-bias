@@ -2,10 +2,14 @@
 name = "mendicant-agent"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.82"
 license = "Apache-2.0"
 publish = false
-description = "Read-only Linux host and package inventory agent for Mendicant Bias"
+description = "Read-only Linux host inventory and advisory matching agent for Mendicant Bias"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
+# only used in online mode; the dependency is unavoidable for HTTPS
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }

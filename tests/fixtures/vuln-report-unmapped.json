@@ -1,0 +1,51 @@
+{
+  "schema_version": "1.0.0",
+  "generated_at_unix": 1798641600,
+  "mode": "offline",
+  "distribution": "arch rolling",
+  "mapping_issue": {
+    "code": "ecosystem_not_supported",
+    "detail": "distribution 'arch' is not on the released ecosystem allowlist"
+  },
+  "summary": {
+    "packages_checked": 2,
+    "advisories_considered": 0,
+    "affected": 0,
+    "not_affected": 0,
+    "no_known_match": 0,
+    "unknown": 2,
+    "stale": 0
+  },
+  "findings": [
+    {
+      "finding_id": "MAPPING:bash",
+      "package": "bash",
+      "installed_version": "5.3.3-1",
+      "architecture": "x86_64",
+      "ecosystem": "-",
+      "applicability": "unknown",
+      "reason": "ecosystem_not_supported",
+      "known_exploitation": false,
+      "stale": false,
+      "data_age_seconds": 0,
+      "confidence": 0.0,
+      "source": "none",
+      "rationale": "distribution 'arch' is not on the released ecosystem allowlist"
+    },
+    {
+      "finding_id": "MAPPING:curl",
+      "package": "curl",
+      "installed_version": "8.17.0-1",
+      "architecture": "x86_64",
+      "ecosystem": "-",
+      "applicability": "unknown",
+      "reason": "ecosystem_not_supported",
+      "known_exploitation": false,
+      "stale": false,
+      "data_age_seconds": 0,
+      "confidence": 0.0,
+      "source": "none",
+      "rationale": "distribution 'arch' is not on the released ecosystem allowlist"
+    }
+  ]
+}

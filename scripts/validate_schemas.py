@@ -22,6 +22,7 @@ def main() -> int:
     schemas = {
         "host-inventory": load_json(SCHEMA_DIR / "host-inventory.schema.json"),
         "finding": load_json(SCHEMA_DIR / "finding.schema.json"),
+        "vuln-report": load_json(SCHEMA_DIR / "vuln-report.schema.json"),
     }
 
     for name, schema in schemas.items():
@@ -37,6 +38,8 @@ def main() -> int:
         ("host-inventory", FIXTURE_DIR / "host-inventory-dpkg.json"),
         ("host-inventory", FIXTURE_DIR / "host-inventory-no-packages.json"),
         ("finding", FIXTURE_DIR / "finding-basic.json"),
+        ("vuln-report", FIXTURE_DIR / "vuln-report-basic.json"),
+        ("vuln-report", FIXTURE_DIR / "vuln-report-unmapped.json"),
     ]
 
     for schema_name, path in fixtures:
@@ -58,6 +61,22 @@ def main() -> int:
     if validators["host-inventory"].is_valid(invalid):
         raise ValueError("host inventory schema unexpectedly accepted an unknown field")
     print("negative schema test: unknown host-inventory field rejected")
+
+    # The report schema must reject an unknown applicability state: a new state
+    # may not slip in without a deliberate schema change.
+    report = load_json(FIXTURE_DIR / "vuln-report-basic.json")
+    report["findings"][0]["applicability"] = "probably_fine"
+    if validators["vuln-report"].is_valid(report):
+        raise ValueError("vuln report schema unexpectedly accepted an unknown state")
+    print("negative schema test: unknown applicability state rejected")
+
+    # An empty API answer must never be representable as not_affected without a
+    # reason; the reason field is mandatory, so dropping it must fail.
+    report = load_json(FIXTURE_DIR / "vuln-report-basic.json")
+    del report["findings"][0]["reason"]
+    if validators["vuln-report"].is_valid(report):
+        raise ValueError("vuln report schema accepted a finding without a reason")
+    print("negative schema test: finding without reason rejected")
     return 0
 
 
