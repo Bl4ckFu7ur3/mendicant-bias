@@ -409,6 +409,237 @@ impl Database {
             .map(|row| (row.get("tenant_id"), row.get::<_, String>("role"))))
     }
 
+    // ---------------------------------------------------------------- research
+
+    /// Cases of one tenant, optionally filtered by state.
+    pub async fn list_cases(
+        &self,
+        tenant_id: Uuid,
+        state_filter: Option<&str>,
+    ) -> Result<Vec<crate::research::CaseSummary>> {
+        let mut client = self.connection().await?;
+        let transaction = client.transaction().await?;
+        set_tenant(&transaction, tenant_id).await?;
+        let rows = transaction
+            .query(
+                "SELECT id, state, assigned_role, created_at, updated_at
+                   FROM tenant_data.research_case
+                  WHERE tenant_id = $1
+                    AND ($2::text IS NULL OR state = $2::text)
+                  ORDER BY created_at DESC
+                  LIMIT 200",
+                &[&tenant_id, &state_filter],
+            )
+            .await?;
+        transaction.commit().await?;
+        Ok(rows
+            .iter()
+            .map(|row| crate::research::CaseSummary {
+                id: row.get("id"),
+                state: row.get("state"),
+                assigned_role: row.get("assigned_role"),
+                created_at: row.get("created_at"),
+                updated_at: row.get("updated_at"),
+            })
+            .collect())
+    }
+
+    /// One case with its report ids and recorded approvals.
+    ///
+    /// Returns `None` for a case of another tenant: the caller must not learn that
+    /// it exists.
+    pub async fn get_case(
+        &self,
+        tenant_id: Uuid,
+        case_id: Uuid,
+    ) -> Result<Option<crate::research::CaseDetail>> {
+        let mut client = self.connection().await?;
+        let transaction = client.transaction().await?;
+        set_tenant(&transaction, tenant_id).await?;
+
+        let Some(row) = transaction
+            .query_opt(
+                "SELECT id, state, assigned_role, created_at, updated_at
+                   FROM tenant_data.research_case
+                  WHERE id = $1 AND tenant_id = $2",
+                &[&case_id, &tenant_id],
+            )
+            .await?
+        else {
+            transaction.commit().await?;
+            return Ok(None);
+        };
+
+        let reports: Vec<Uuid> = transaction
+            .query(
+                "SELECT report_id FROM tenant_data.case_report WHERE case_id = $1",
+                &[&case_id],
+            )
+            .await?
+            .iter()
+            .map(|row| row.get("report_id"))
+            .collect();
+
+        let approvals: Vec<crate::research::ApprovalRecord> = transaction
+            .query(
+                "SELECT actor_id, actor_role, decision, occurred_at
+                   FROM audit.case_approval
+                  WHERE case_id = $1
+                  ORDER BY occurred_at",
+                &[&case_id],
+            )
+            .await?
+            .iter()
+            .map(|row| crate::research::ApprovalRecord {
+                actor_id: row.get("actor_id"),
+                actor_role: row.get("actor_role"),
+                decision: row.get("decision"),
+                occurred_at: row.get("occurred_at"),
+            })
+            .collect();
+
+        transaction.commit().await?;
+        Ok(Some(crate::research::CaseDetail {
+            id: row.get("id"),
+            state: row.get("state"),
+            assigned_role: row.get("assigned_role"),
+            created_at: row.get("created_at"),
+            updated_at: row.get("updated_at"),
+            report_ids: reports,
+            approvals,
+        }))
+    }
+
+    /// Current state of a case of this tenant, or `None`.
+    pub async fn case_state(
+        &self,
+        tenant_id: Uuid,
+        case_id: Uuid,
+    ) -> Result<Option<crate::model::WorkflowState>> {
+        let mut client = self.connection().await?;
+        let transaction = client.transaction().await?;
+        set_tenant(&transaction, tenant_id).await?;
+        let row = transaction
+            .query_opt(
+                "SELECT state FROM tenant_data.research_case WHERE id = $1 AND tenant_id = $2",
+                &[&case_id, &tenant_id],
+            )
+            .await?;
+        transaction.commit().await?;
+        Ok(row.and_then(|row| {
+            let state: String = row.get("state");
+            [
+                crate::model::WorkflowState::Received,
+                crate::model::WorkflowState::Quarantined,
+                crate::model::WorkflowState::Triaged,
+                crate::model::WorkflowState::Researching,
+                crate::model::WorkflowState::ValidationPending,
+                crate::model::WorkflowState::CuratorReview,
+                crate::model::WorkflowState::Approved,
+                crate::model::WorkflowState::Rejected,
+                crate::model::WorkflowState::NeedsMoreEvidence,
+            ]
+            .into_iter()
+            .find(|candidate| candidate.as_str() == state)
+        }))
+    }
+
+    /// Move a case and write the audit event in one transaction.
+    pub async fn transition_case(
+        &self,
+        tenant_id: Uuid,
+        case_id: Uuid,
+        target: crate::model::WorkflowState,
+        actor: &str,
+    ) -> Result<()> {
+        let mut client = self.connection().await?;
+        let transaction = client.transaction().await?;
+        set_tenant(&transaction, tenant_id).await?;
+
+        let updated = transaction
+            .execute(
+                "UPDATE tenant_data.research_case
+                    SET state = $1::text, updated_at = now()
+                  WHERE id = $2 AND tenant_id = $3",
+                &[&target.as_str(), &case_id, &tenant_id],
+            )
+            .await?;
+        if updated == 0 {
+            transaction.rollback().await.ok();
+            return Err(Error::NotFound);
+        }
+
+        transaction
+            .execute(
+                "INSERT INTO audit.audit_event
+                    (id, tenant_id, actor_type, action, object_type, object_id, detail)
+                 VALUES (gen_random_uuid(), $1, 'admin', 'case.transitioned',
+                         'research_case', $2, jsonb_build_object('to', $3::text, 'actor', $4::text))",
+                &[&tenant_id, &case_id, &target.as_str(), &actor],
+            )
+            .await?;
+
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    /// Record one decision and return every approval of the case.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_approval(
+        &self,
+        tenant_id: Uuid,
+        case_id: Uuid,
+        actor: &str,
+        actor_role: &str,
+        decision: crate::workflow::Decision,
+        object_digest: &str,
+    ) -> Result<Vec<crate::research::ApprovalRecord>> {
+        let decision_text = match decision {
+            crate::workflow::Decision::Approve => "approve",
+            crate::workflow::Decision::Reject => "reject",
+            crate::workflow::Decision::RequestChanges => "request_changes",
+        };
+
+        let mut client = self.connection().await?;
+        let transaction = client.transaction().await?;
+        set_tenant(&transaction, tenant_id).await?;
+
+        transaction
+            .execute(
+                "INSERT INTO audit.case_approval
+                    (id, tenant_id, case_id, actor_id, actor_role, decision, object_digest)
+                 VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6)",
+                &[
+                    &tenant_id,
+                    &case_id,
+                    &actor,
+                    &actor_role,
+                    &decision_text,
+                    &object_digest,
+                ],
+            )
+            .await?;
+
+        let records: Vec<crate::research::ApprovalRecord> = transaction
+            .query(
+                "SELECT actor_id, actor_role, decision, occurred_at
+                   FROM audit.case_approval WHERE case_id = $1 ORDER BY occurred_at",
+                &[&case_id],
+            )
+            .await?
+            .iter()
+            .map(|row| crate::research::ApprovalRecord {
+                actor_id: row.get("actor_id"),
+                actor_role: row.get("actor_role"),
+                decision: row.get("decision"),
+                occurred_at: row.get("occurred_at"),
+            })
+            .collect();
+
+        transaction.commit().await?;
+        Ok(records)
+    }
+
     async fn connection(&self) -> Result<deadpool_postgres::Client> {
         self.pool
             .get()
