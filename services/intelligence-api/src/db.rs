@@ -193,6 +193,137 @@ impl Database {
         Ok(rows.iter().map(|row| row.get(0)).collect())
     }
 
+    /// Active consent version for a device and category, resolved under the tenant
+    /// context so RLS scopes it.
+    ///
+    /// Returns `None` when there is no row, the row is disabled, or it is revoked or
+    /// expired. The caller compares the returned version with the submitted one.
+    pub async fn active_consent_version(
+        &self,
+        tenant_id: Uuid,
+        device_id: Uuid,
+        category: &str,
+    ) -> Result<Option<i32>> {
+        let mut client = self.connection().await?;
+        let transaction = client.transaction().await?;
+        set_tenant(&transaction, tenant_id).await?;
+        let rows = transaction
+            .query(
+                "SELECT version FROM tenant_data.consent
+                  WHERE tenant_id = $1 AND device_id = $2 AND category = $3
+                    AND enabled
+                    AND revoked_at IS NULL
+                    AND (expires_at IS NULL OR expires_at > now())",
+                &[&tenant_id, &device_id, &category],
+            )
+            .await?;
+        transaction.commit().await?;
+        Ok(rows.first().map(|row| row.get("version")))
+    }
+
+    /// Insert an incident, returning `(id, received_at, was_duplicate)`.
+    ///
+    /// Deduplication is the database's job: the unique index on
+    /// (tenant_id, device_id, client_event_id) decides, so two concurrent
+    /// submissions cannot both create a report.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn insert_incident(
+        &self,
+        tenant_id: Uuid,
+        device_id: Uuid,
+        category: &str,
+        schema_version: &str,
+        occurred_at: chrono::DateTime<chrono::Utc>,
+        summary: &str,
+        indicators: &serde_json::Value,
+        consent_version: i32,
+        client_event_id: &str,
+        dedup_hash: &str,
+    ) -> Result<(Uuid, chrono::DateTime<chrono::Utc>, bool)> {
+        let mut client = self.connection().await?;
+        let transaction = client.transaction().await?;
+        set_tenant(&transaction, tenant_id).await?;
+
+        let inserted = transaction
+            .query_opt(
+                "INSERT INTO tenant_data.incident_report
+                    (id, tenant_id, device_id, category, schema_version, occurred_at,
+                     summary, indicators, consent_version, client_event_id, dedup_hash, status)
+                 VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'quarantined')
+                 ON CONFLICT (tenant_id, device_id, client_event_id) DO NOTHING
+                 RETURNING id, received_at",
+                &[
+                    &tenant_id,
+                    &device_id,
+                    &category,
+                    &schema_version,
+                    &occurred_at,
+                    &summary,
+                    indicators,
+                    &consent_version,
+                    &client_event_id,
+                    &dedup_hash,
+                ],
+            )
+            .await?;
+
+        let result = match inserted {
+            Some(row) => (row.get("id"), row.get("received_at"), false),
+            None => {
+                // the same client_event_id already exists: return the stored row
+                let row = transaction
+                    .query_one(
+                        "SELECT id, received_at FROM tenant_data.incident_report
+                          WHERE tenant_id = $1 AND device_id = $2 AND client_event_id = $3",
+                        &[&tenant_id, &device_id, &client_event_id],
+                    )
+                    .await?;
+                (row.get("id"), row.get("received_at"), true)
+            }
+        };
+        transaction.commit().await?;
+        Ok(result)
+    }
+
+    /// Attach an accepted incident to a quarantined research case and write the
+    /// audit trail. Both happen in one transaction: a report without its audit event
+    /// would be untraceable.
+    pub async fn quarantine_incident(&self, tenant_id: Uuid, incident_id: Uuid) -> Result<Uuid> {
+        let mut client = self.connection().await?;
+        let transaction = client.transaction().await?;
+        set_tenant(&transaction, tenant_id).await?;
+
+        let case = transaction
+            .query_one(
+                "INSERT INTO tenant_data.research_case (id, tenant_id, state)
+                 VALUES (gen_random_uuid(), $1, 'quarantined')
+                 RETURNING id",
+                &[&tenant_id],
+            )
+            .await?;
+        let case_id: Uuid = case.get("id");
+
+        transaction
+            .execute(
+                "INSERT INTO tenant_data.case_report (case_id, report_id) VALUES ($1, $2)",
+                &[&case_id, &incident_id],
+            )
+            .await?;
+
+        transaction
+            .execute(
+                "INSERT INTO audit.audit_event
+                    (id, tenant_id, actor_type, action, object_type, object_id)
+                 VALUES (gen_random_uuid(), $1, 'device', 'incident.quarantined',
+                         'incident_report', $2)",
+                &[&tenant_id, &incident_id],
+            )
+            .await?;
+
+        transaction.commit().await?;
+        Ok(case_id)
+    }
+
     async fn connection(&self) -> Result<deadpool_postgres::Client> {
         self.pool
             .get()

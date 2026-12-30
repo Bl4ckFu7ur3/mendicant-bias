@@ -17,7 +17,7 @@ use axum::extract::{Request, State};
 use axum::http::{header, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use serde::Serialize;
 use std::sync::Arc;
@@ -143,6 +143,12 @@ async fn health() -> impl IntoResponse {
 pub fn device_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/v1/devices/me", get(current_device))
+        // The extractor reads the raw body with an explicit cap, so the size check
+        // happens before any JSON parsing. DefaultBodyLimit is the outer fence.
+        .route("/v1/incidents", post(crate::incidents::submit_incident))
+        .layer(axum::extract::DefaultBodyLimit::max(
+            crate::incidents::MAX_BODY_BYTES,
+        ))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             require_device_identity,
