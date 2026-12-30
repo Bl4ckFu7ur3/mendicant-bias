@@ -1,0 +1,1035 @@
+{
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-daemon"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-daemon-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-debugsource"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-devel"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-libs"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-libs-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-tools"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-tools-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-x11"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-x11-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-daemon"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-daemon-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-debugsource"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-devel"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-libs"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-libs-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-tools"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-tools-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-x11"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-x11-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-daemon"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-daemon-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-debugsource"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-devel"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-libs"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-libs-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-tools"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-tools-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-x11"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-x11-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-daemon"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-daemon-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-debugsource"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-devel"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-libs"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-libs-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-tools"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-tools-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-x11"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-x11-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-common"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-debugsource"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-devel"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-libs"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    },
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "dbus-libs-debuginfo"
+      },
+      "ranges": [
+        {
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "1:1.12.20-10.el9_9.1"
+            }
+          ],
+          "type": "ECOSYSTEM"
+        }
+      ]
+    }
+  ],
+  "aliases": [],
+  "id": "RLSA-2026:113916",
+  "modified": "2026-12-15T18:45:04.307323667Z",
+  "summary": "Important: dbus security update",
+  "withdrawn": null
+}

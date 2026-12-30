@@ -901,6 +901,129 @@ mod tests {
         assert_eq!(outcome.report.findings[0].reason, "osv_query_failed");
     }
 
+    // Contract test against real data: the 42 packages are genuine
+    // `rpm -qa --qf '%{NAME}\t%{EVR}\t%{ARCH}'` output from a Rocky Linux 9.5
+    // database, the advisory records were fetched from api.osv.dev and reduced
+    // to the fields the agent reads. Eleven of them carry an advisory whose
+    // range starts at 0 and fixes a version newer than the installed one.
+    #[test]
+    fn rocky9_real_data_produces_the_expected_verdicts() {
+        use std::path::PathBuf;
+
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/osv");
+        let index: std::collections::BTreeMap<String, Vec<String>> = serde_json::from_str(
+            include_str!("../../../tests/fixtures/osv/rocky9-index.json"),
+        )
+        .expect("index parses");
+
+        let packages: Vec<PackageRef> = include_str!("../../../tests/fixtures/rpm-qa-rocky9.txt")
+            .lines()
+            .filter_map(|line| {
+                let fields: Vec<&str> = line.split('\t').collect();
+                (fields.len() == 3).then(|| PackageRef {
+                    name: fields[0].to_string(),
+                    version: fields[1].to_string(),
+                    architecture: fields[2].to_string(),
+                })
+            })
+            .collect();
+        assert_eq!(packages.len(), 42, "fixture holds the full rpm database");
+
+        struct FixtureTransport {
+            index: std::collections::BTreeMap<String, Vec<String>>,
+            dir: PathBuf,
+        }
+
+        impl HttpTransport for FixtureTransport {
+            fn post_json(&self, _url: &str, body: &str) -> Result<String, TransportError> {
+                let parsed: serde_json::Value = serde_json::from_str(body).unwrap();
+                let results: Vec<serde_json::Value> = parsed["queries"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|query| {
+                        let name = query["package"]["name"].as_str().unwrap();
+                        match self.index.get(name) {
+                            Some(ids) => serde_json::json!({
+                                "vulns": ids.iter().map(|id| serde_json::json!({ "id": id })).collect::<Vec<_>>()
+                            }),
+                            None => serde_json::json!({}),
+                        }
+                    })
+                    .collect();
+                Ok(serde_json::json!({ "results": results }).to_string())
+            }
+
+            fn get(&self, url: &str) -> Result<String, TransportError> {
+                let id = url.rsplit('/').next().unwrap();
+                let file = self
+                    .dir
+                    .join(format!("rocky9-{}.json", id.replace(':', "_")));
+                std::fs::read_to_string(&file).map_err(|error| TransportError {
+                    status: Some(404),
+                    message: error.to_string(),
+                })
+            }
+        }
+
+        let transport = FixtureTransport {
+            index: index.clone(),
+            dir: fixtures,
+        };
+        let client = OsvClient::new(&transport, OSV_BASE_URL);
+        let cache = cache("rocky-fixture");
+        let release = OsRelease {
+            id: Some("rocky".to_string()),
+            version_id: Some("9.5".to_string()),
+            ..Default::default()
+        };
+
+        let outcome = run(
+            &cache,
+            &client,
+            &packages,
+            &release,
+            "rpm",
+            &Options {
+                online: true,
+                ..Default::default()
+            },
+            1_000,
+        );
+
+        assert_eq!(outcome.report.ecosystem.as_deref(), Some("Rocky Linux:9"));
+        // 11 packages carry advisories; sqlite-libs has two, so the finding
+        // count is 12 while the package count stays 31 unmatched + 11 matched.
+        assert_eq!(
+            outcome.report.summary.affected, 12,
+            "advisories fix newer versions"
+        );
+        let distinct: std::collections::BTreeSet<&str> = outcome
+            .report
+            .findings
+            .iter()
+            .filter(|finding| finding.applicability == Applicability::Affected)
+            .map(|finding| finding.package.as_str())
+            .collect();
+        assert_eq!(distinct.len(), 11, "eleven distinct packages are affected");
+        assert_eq!(outcome.report.summary.no_known_match, 31);
+        assert_eq!(
+            outcome.report.summary.unknown, 0,
+            "no verdict may be undecided"
+        );
+
+        // Epoch handling: dbus-libs carries epoch 1 on both sides.
+        let dbus = outcome
+            .report
+            .findings
+            .iter()
+            .find(|finding| finding.package == "dbus-libs")
+            .expect("dbus-libs finding");
+        assert_eq!(dbus.applicability, Applicability::Affected);
+        assert!(dbus.installed_version.starts_with("1:"));
+        assert!(dbus.fixed_versions.iter().any(|v| v.starts_with("1:")));
+    }
+
     #[test]
     fn stale_cache_is_flagged() {
         let transport = ScriptedTransport::new(
