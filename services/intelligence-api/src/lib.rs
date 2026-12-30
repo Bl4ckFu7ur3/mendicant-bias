@@ -16,6 +16,7 @@
 //! * approval state transitions require a human role and, for stable releases,
 //!   two distinct approvers (ADR-0008).
 
+pub mod consent;
 pub mod db;
 pub mod error;
 pub mod http;
