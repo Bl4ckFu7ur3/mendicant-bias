@@ -131,19 +131,33 @@ A run whose snapshot is older than twice the TTL marks every finding as stale in
 
 ---
 
-## 9. Tests with synthetic data
+## 9. Test plan with synthetic data
 
-1. **Version comparison:** property tests against reference fixtures of dpkg and rpm semantics (epoch, `~`, `+`, `:`, letters, leading zeros). No test touches the host.
-2. **Matching:** fixture pairs (inventory, advisory) with the expected `applicability` — including non-match, name variant, unparseable version, unmapped distribution.
-3. **Normalisation:** golden files — OSV raw record → expected finding JSON, byte-stable.
-4. **KEV enrichment:** entry present, absent, expired.
-5. **Offline:** no snapshot, expired snapshot, corrupted manifest (digest mismatch), size overflow.
-6. **Negative tests:** schema violations must be rejected; a finding without a source must not be producible.
-7. **Determinism:** two runs over the same snapshot produce identical ids and identical output.
+Every case runs without network and without touching the host. Fixtures live in
+`tests/fixtures/phase2/` and are synthetic.
 
-All fixtures are synthetic; no real host inventory enters the repository.
+| ID | Area | Input | Expected result |
+|---|---|---|---|
+| T-01 | dpkg version order | `1:1.0-1` vs `1.0-1`, `1.0~rc1` vs `1.0`, `1.0+deb1` vs `1.0`, `1.0-1` vs `1.0-1+b1` | epoch wins; `~` sorts before the empty string; `+` sorts after; `+b1` revision sorts after `-1` |
+| T-02 | rpm version order | `2:1.0-1` vs `1:2.0-1`, `1.0-1.el9` vs `1.0-1.el9_1`, `1.0~rc1` vs `1.0` | numeric segments compared numerically, `~` first, longer release wins when the prefix is equal |
+| T-03 | match inside a range | installed `bash 5.2.15-2+b2`, advisory `affected < 5.2.15-3` | `affected`, confidence high |
+| T-04 | version past the fix | installed `bash 5.2.15-4`, same advisory | `not_affected` |
+| T-05 | name variant | installed `libfoo`, advisory names `foo` | `unknown`, low confidence, rationale names the mismatch |
+| T-06 | unmappable distribution | `rpm` host whose `/etc/os-release` ID is unknown | `unknown`, low confidence |
+| T-07 | unparseable version | installed version `not-a-version` | `unknown`, low confidence, no crash |
+| T-08 | normalisation | OSV record with ranges, aliases, severity | golden file `finding-<id>.json`, byte-stable |
+| T-09 | KEV enrichment | KEV contains the CVE | `prioritization_signals[].known_exploitation = true` |
+| T-10 | KEV entry expired or absent | CVE not in KEV | no exploitation signal, `unknown` is not implied |
+| T-11 | offline, no snapshot | empty cache directory | `unknown` plus warning; never `not_affected` |
+| T-12 | corrupted manifest | digest mismatch | abort with non-zero exit, no findings written |
+| T-13 | size overflow | archive larger than the configured limit | abort with non-zero exit |
+| T-14 | determinism | same snapshot, two runs | identical ids and identical JSON |
+| T-15 | schema violation | finding without `sources` | rejected by the validator |
+| T-16 | case sensitivity | installed `Bash`, advisory `bash` | `unknown` |
 
----
+Property tests (T-01, T-02) use a generated corpus and compare against an
+independent reference implementation of the documented ordering rules, not
+against the same code path.
 
 ## 10. Security model (relative to the threat model)
 
@@ -170,7 +184,57 @@ Each step ends with green local checks and its own commit; no step weakens the r
 
 ---
 
-## 12. Open decisions (must be answered before implementation)
+## 12. OSV interface contract
+
+Bulk export (preferred):
+
+- `https://osv-vulnerabilities.storage.googleapis.com/<ECOSYSTEM>/all.zip`
+- one ZIP per ecosystem, one JSON record per advisory, no authentication
+- record fields used: `id`, `modified`, `published`, `withdrawn`, `aliases`,
+  `affected[].package.{ecosystem,name}`, `affected[].ranges[].{type,events}`,
+  `affected[].versions[]`, `severity[]`, `references[]`
+- the archive is untrusted input: schema check, size cap, no path use from
+  record content
+
+Targeted query (opt-in only):
+
+- `POST https://api.osv.dev/v1/querybatch`
+- request `{"queries":[{"package":{"name":"<name>","ecosystem":"crates.io|Debian|…"},"version":"<version>"}]}`
+- at most 1,000 queries per request; responses come back in request order
+- response entries carry only `id` and `modified`; full records need
+  `GET https://api.osv.dev/v1/vulns/{id}`
+- `200` with an empty `results` entry means "no match", not an error
+- `400` invalid request, `429` rate limited, `5xx` server error — all three
+  must be surfaced as an explicit error with no findings emitted
+- no credentials are used; a descriptive `User-Agent` is sent
+- the payload must be shown before sending (`--dry-run`) because it contains
+  local package names
+
+CISA KEV:
+
+- single JSON document with `vulnerabilities[]`; fields used: `cveID`,
+  `vendorProject`, `product`, `vulnerabilityName`, `dateAdded`,
+  `shortDescription`, `requiredAction`, `dueDate`, `knownRansomwareCampaignUse`
+- enrichment only: KEV never creates a finding on its own, it raises priority
+  on an existing CVE match
+
+## 13. Stale, superseded and revoked information
+
+| Situation | Handling |
+|---|---|
+| Snapshot older than the TTL | finding stays valid but `rationale` marks it stale; confidence drops one level |
+| Snapshot older than twice the TTL | matching refuses to run; result is `unknown` with the snapshot date |
+| Advisory `modified` newer than the snapshot | affected findings are re-checked on the next refresh and marked stale until then |
+| Advisory `withdrawn` set | existing finding is withdrawn, `status = withdrawn`, no recommendation is emitted |
+| CVE disappears from KEV | `known_exploitation` is removed on the next refresh; priority is recalculated, the finding is not deleted |
+| Fix version removed from the advisory | the previous `not_affected` verdict is no longer trusted; it reverts to `unknown` |
+| Local finding references a source that no longer exists | finding becomes `unknown` and is reported as unverifiable |
+
+Revocation is planned as a signed list in Phase 3. Until then, every finding
+carries `observed_at`, `content_digest` and `valid_until`, so a stale or
+withdrawn record can be identified without trusting the local cache.
+
+## 14. Open decisions (must be answered before implementation)
 
 1. Does the agent keep writing **nothing** to disk (no cache, feeds via `--stdin` only), or is an opt-in cache acceptable?
 2. Which distributions are mandatory for Phase 2 (Debian 12, Ubuntu 24.04, Rocky 9 …)? This defines the test matrix.
