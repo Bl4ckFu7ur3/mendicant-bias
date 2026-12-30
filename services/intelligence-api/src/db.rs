@@ -45,8 +45,18 @@ impl Database {
     }
 
     /// Apply every `*.sql` file in `dir` in lexical order, once each.
+    ///
+    /// Guarded by a session-scoped advisory lock: parallel callers (integration
+    /// tests run concurrently, CI may start two jobs) would otherwise race on
+    /// `CREATE SCHEMA` and fail with an opaque "db error".
     pub async fn migrate(&self, dir: &Path) -> Result<Vec<String>> {
         let mut client = self.connection().await?;
+        client
+            .execute(
+                "SELECT pg_advisory_lock(hashtext('mendicant_bias_migrate'))",
+                &[],
+            )
+            .await?;
         client
             .batch_execute(
                 "CREATE TABLE IF NOT EXISTS public.schema_migrations (
@@ -96,6 +106,13 @@ impl Database {
             transaction.commit().await?;
             applied.push(name);
         }
+
+        client
+            .execute(
+                "SELECT pg_advisory_unlock(hashtext('mendicant_bias_migrate'))",
+                &[],
+            )
+            .await?;
         Ok(applied)
     }
 
