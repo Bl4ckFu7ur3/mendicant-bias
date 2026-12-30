@@ -37,6 +37,7 @@ flowchart TD
 
 ### Agent (Rust)
 - Read-only inventory adapters.
+- Collector subprocesses run with a cleared environment (`LC_ALL=C`, `LANG=C`, `PATH`) so no wrapper can redirect the package database or change locale-dependent output.
 - Local cache and schema validation.
 - Signature and expiry verification.
 - Local matching and policy evaluation.

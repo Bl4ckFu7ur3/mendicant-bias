@@ -155,6 +155,16 @@ fn run_read_only_command_with_timeout(
 
     let mut child = Command::new(executable)
         .args(args)
+        // The collector must not inherit the caller's environment. Variables
+        // such as DPKG_ADMINDIR or HOME (rpm reads ~/.rpmmacros, which can
+        // redefine %_dbpath) let any wrapper redirect which package database is
+        // read, and locale variables change sorting and error text. A cleared
+        // environment with a fixed C locale keeps the inventory honest and
+        // reproducible.
+        .env_clear()
+        .env("LC_ALL", "C")
+        .env("LANG", "C")
+        .env("PATH", "/usr/bin:/bin")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -532,5 +542,46 @@ mod tests {
             std::time::Duration::from_millis(200),
         );
         assert!(matches!(result, Ok(None)));
+    }
+
+    // Regression: the collector used to inherit the caller's environment, so a
+    // wrapper could redirect package data (DPKG_ADMINDIR) or rpm macros (HOME)
+    // and silently change what the inventory reports.
+    #[test]
+    fn collector_does_not_inherit_the_caller_environment() {
+        std::env::set_var("MENDICANT_AUDIT_PROBE", "leaked");
+
+        let result = super::run_read_only_command_with_timeout(
+            &["/bin/sh"],
+            &[
+                "-c",
+                "printf '%s|%s|%s' \"${MENDICANT_AUDIT_PROBE:-unset}\" \"${DPKG_ADMINDIR:-unset}\" \"${LC_ALL:-unset}\"",
+            ],
+            std::time::Duration::from_secs(5),
+        )
+        .expect("probe command should run")
+        .expect("probe command should produce output");
+        let text = String::from_utf8_lossy(&result).to_string();
+
+        assert_eq!(
+            text, "unset|unset|C",
+            "collector inherited environment values: {text}"
+        );
+    }
+
+    // The fixed locale must survive even if the caller exports a different one,
+    // otherwise error text and sorting depend on the host setup.
+    #[test]
+    fn collector_forces_a_stable_locale() {
+        std::env::set_var("LC_ALL", "de_DE.UTF-8");
+
+        let result = super::run_read_only_command_with_timeout(
+            &["/bin/sh"],
+            &["-c", "printf '%s' \"${LC_ALL:-unset}\""],
+            std::time::Duration::from_secs(5),
+        )
+        .expect("probe command should run")
+        .expect("probe command should produce output");
+        assert_eq!(String::from_utf8_lossy(&result), "C");
     }
 }

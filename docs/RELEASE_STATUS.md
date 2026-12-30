@@ -8,7 +8,7 @@
 ## Completed
 
 - Linux inventory CLI source and bounded dpkg/RPM package-query adapters.
-- Eleven Rust unit tests: package parsing, output truncation, JSON escaping, command-line validation, and two regression tests that pin the collector deadline.
+- Thirteen Rust unit tests: package parsing, output truncation, JSON escaping, command-line validation, and two regression tests that pin the collector deadline.
 - `Cargo.lock` committed, so the dependency set is reproducible.
 - Host inventory and finding schemas.
 - Synthetic fixtures and a JSON Schema Draft 2020-12 validator.
