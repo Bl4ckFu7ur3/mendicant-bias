@@ -322,10 +322,11 @@ async fn same_tenant_reactivation_writes_the_device() {
     );
 }
 
-/// Two invitations, one certificate: the pre-check plus the unique index must
-/// leave exactly one binding, and the loser must not consume its invitation.
+/// Two invitations race for one certificate. The review asked for more than "one
+/// winner": the losing invitation must stay unused, no partial device binding may
+/// remain, and a controlled retry with a different certificate must succeed.
 #[tokio::test]
-async fn concurrent_fingerprint_conflict_has_exactly_one_winner() {
+async fn concurrent_fingerprint_conflict_leaves_the_loser_usable() {
     let Some(db) = connect().await else {
         return eprintln!("skipped: no database");
     };
@@ -335,52 +336,99 @@ async fn concurrent_fingerprint_conflict_has_exactly_one_winner() {
     let first = seed_invitation(&db, tenant).await;
     let second = seed_invitation(&db, tenant).await;
     let shared = format!("fp-shared-{}", Uuid::new_v4());
+    let device_first = Uuid::new_v4();
+    let device_second = Uuid::new_v4();
 
+    // both attempt the same certificate at the same time
     let mut handles = Vec::new();
-    for invitation in [first, second] {
+    for (invitation, device) in [(first, device_first), (second, device_second)] {
         let client = db.pool().get().await.expect("connection");
         let shared = shared.clone();
         handles.push(tokio::spawn(async move {
-            let result = client
+            match client
                 .query(
                     "SELECT * FROM tenant_data.finalize_enrollment($1, $2, $3, $4, $5)",
-                    &[
-                        &invitation,
-                        &tenant,
-                        &Uuid::new_v4(),
-                        &shared,
-                        &"0.1.0".to_string(),
-                    ],
+                    &[&invitation, &tenant, &device, &shared, &"0.1.0".to_string()],
                 )
-                .await;
-            match result {
+                .await
+            {
                 Ok(rows) => rows.len(),
-                // a unique-index race is a refused write, not a successful one
+                // a unique-constraint loss aborts that transaction entirely; the
+                // test treats it as "not the winner"
                 Err(_) => 0,
             }
         }));
     }
-
     let mut successes = 0;
     for handle in handles {
         successes += handle.await.expect("task");
     }
-    assert_eq!(
-        successes, 1,
-        "one certificate must bind to exactly one device, saw {successes}"
-    );
+    assert_eq!(successes, 1, "exactly one finalisation may win");
 
+    // exactly one device carries the certificate, and it is one of the two ids
     let client = db.pool().get().await.expect("connection");
-    let bound: i64 = client
-        .query_one(
-            "SELECT count(*) FROM tenant_data.device WHERE certificate_fingerprint = $1",
+    let bound: Vec<Uuid> = client
+        .query(
+            "SELECT id FROM tenant_data.device WHERE certificate_fingerprint = $1",
             &[&shared],
         )
         .await
-        .expect("count bound")
-        .get(0);
+        .expect("bound devices")
+        .iter()
+        .map(|row| row.get("id"))
+        .collect();
     assert_eq!(
-        bound, 1,
-        "the fingerprint must be bound to exactly one device"
+        bound.len(),
+        1,
+        "the certificate must be bound to one device"
+    );
+    assert!(
+        bound[0] == device_first || bound[0] == device_second,
+        "the bound device must be one of the two racers"
+    );
+
+    // the other device must not exist at all - no partial binding
+    let loser_device = if bound[0] == device_first {
+        device_second
+    } else {
+        device_first
+    };
+    let partial: i64 = client
+        .query_one(
+            "SELECT count(*) FROM tenant_data.device WHERE id = $1",
+            &[&loser_device],
+        )
+        .await
+        .expect("count loser")
+        .get(0);
+    assert_eq!(partial, 0, "the losing attempt must not leave a device row");
+
+    // exactly one invitation is consumed; the other must still be usable
+    let used_first = used(&db, first).await;
+    let used_second = used(&db, second).await;
+    assert_ne!(
+        used_first, used_second,
+        "exactly one invitation must be consumed (first={used_first}, second={used_second})"
+    );
+
+    let loser_invitation = if used_first { second } else { first };
+    assert!(
+        !used(&db, loser_invitation).await,
+        "the losing invitation must remain unused so a retry is possible"
+    );
+
+    // controlled retry with a different, valid certificate succeeds
+    let retry_certificate = format!("fp-retry-{}", Uuid::new_v4());
+    assert_eq!(
+        finalize(
+            &db,
+            loser_invitation,
+            tenant,
+            Uuid::new_v4(),
+            &retry_certificate
+        )
+        .await,
+        1,
+        "the losing invitation must work on a retry with another certificate"
     );
 }

@@ -1,12 +1,23 @@
-//! TLS front end.
+//! TLS front end plus a separate management listener.
 //!
-//! The service terminates TLS itself, so the client certificate is verified by this
-//! process rather than by a proxy whose word we would have to take (ADR-0011).
+//! Two listeners, on purpose:
 //!
-//! Run:
-//!   MB_BIND=127.0.0.1:8443 MB_DATABASE_URL=postgres://…
-//!   MB_TLS_CERT=server.pem MB_TLS_KEY=server.key MB_CA_BUNDLE=ca.pem
-//!   cargo run --bin serve
+//! * **API** (default `127.0.0.1:8443`): mTLS required. rustls rejects a connection
+//!   without a certificate from the operator CA during the handshake, so `/healthz`
+//!   could never be reachable there without a certificate - which is why it does not
+//!   live there.
+//! * **Management** (default `127.0.0.1:8082`): plain HTTP, loopback only, one
+//!   endpoint that answers "alive" and nothing else - no device, tenant, version or
+//!   configuration detail for someone who can reach the port.
+//!
+//! Lifetime limits, per the review:
+//! * a connection is closed after at most 15 minutes, forcing a new handshake;
+//! * a single request is abandoned after 30 seconds.
+//!
+//! There is no connection registry: a device revocation takes effect on the next
+//! request because identity is re-resolved from the database every time. A request
+//! already running finishes within the 30-second bound - that is the documented
+//! residual window.
 
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder as ConnectionBuilder;
@@ -15,16 +26,35 @@ use intelligence_api::http::{device_router, health_router, AppState, ClientFinge
 use intelligence_api::identity::fingerprint_of_der;
 use intelligence_api::tls;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::net::TcpListener;
+
+/// A connection never lives longer than this, so a revoked certificate cannot ride
+/// an established session indefinitely.
+const CONNECTION_LIFETIME: Duration = Duration::from_secs(15 * 60);
+/// A single request is abandoned after this; also the maximum time an
+/// already-authorized request can keep running after a revocation.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let database_url =
         std::env::var("MB_DATABASE_URL").map_err(|_| "MB_DATABASE_URL is not set")?;
-    let bind = std::env::var("MB_BIND").unwrap_or_else(|_| "127.0.0.1:8443".to_string());
+    let api_bind = std::env::var("MB_BIND").unwrap_or_else(|_| "127.0.0.1:8443".to_string());
+    let management_bind =
+        std::env::var("MB_MANAGEMENT_BIND").unwrap_or_else(|_| "127.0.0.1:8082".to_string());
     let cert = std::env::var("MB_TLS_CERT").map_err(|_| "MB_TLS_CERT is not set")?;
     let key = std::env::var("MB_TLS_KEY").map_err(|_| "MB_TLS_KEY is not set")?;
     let ca_bundle = std::env::var("MB_CA_BUNDLE").map_err(|_| "MB_CA_BUNDLE is not set")?;
+
+    if !is_loopback(&management_bind) {
+        // A management port on a public interface hands liveness information to
+        // anyone. Refuse instead of silently exposing it.
+        return Err(format!(
+            "MB_MANAGEMENT_BIND must be a loopback address, got {management_bind}"
+        )
+        .into());
+    }
 
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls::server_config(
         tls::load_ca_bundle(&ca_bundle)?,
@@ -34,12 +64,45 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let database = Database::connect(&database_url, 8)?;
     let state = Arc::new(AppState { database });
-    // Both routers sit behind the same mTLS listener: a plaintext listener would be
-    // a second, weaker door for the same data.
-    let app = health_router(state.clone()).merge(device_router(state));
 
-    let listener = TcpListener::bind(&bind).await?;
-    println!("listening on https://{bind}");
+    // ------------------------------------------------------------ management
+    let management_app = health_router(state.clone());
+    let management_listener = TcpListener::bind(&management_bind).await?;
+    println!("management on http://{management_bind}/healthz (loopback only)");
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = match management_listener.accept().await {
+                Ok(pair) => pair,
+                Err(_) => continue,
+            };
+            let app = management_app.clone();
+            tokio::spawn(async move {
+                let service = hyper::service::service_fn(move |request| {
+                    let app = app.clone();
+                    async move {
+                        let response = tower::ServiceExt::oneshot(app, request)
+                            .await
+                            .unwrap_or_else(|_| internal_error());
+                        Ok::<_, std::convert::Infallible>(response)
+                    }
+                });
+                let _ = tokio::time::timeout(
+                    CONNECTION_LIFETIME,
+                    ConnectionBuilder::new(TokioExecutor::new())
+                        .serve_connection(TokioIo::new(stream), service),
+                )
+                .await;
+            });
+        }
+    });
+
+    // ------------------------------------------------------------ API (mTLS)
+    // No /healthz here: the API listener is mTLS-only, and a liveness endpoint that
+    // requires a client certificate is useless to a supervisor. Management lives on
+    // its own loopback listener.
+    let app = device_router(state);
+    let listener = TcpListener::bind(&api_bind).await?;
+    println!("api on https://{api_bind} (client certificate required)");
 
     loop {
         let (stream, peer) = listener.accept().await?;
@@ -48,8 +111,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         tokio::spawn(async move {
             // A failed handshake is expected traffic: no certificate, wrong CA, an
-            // expired certificate. Log the peer only - the error can carry
-            // certificate contents.
+            // expired certificate. Log the peer only.
             let tls_stream = match acceptor.accept(stream).await {
                 Ok(stream) => stream,
                 Err(_) => {
@@ -58,8 +120,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             };
 
-            // The fingerprint of the certificate rustls verified. No header, no
-            // query parameter, no body field is consulted anywhere in this path.
+            // Fingerprint of the certificate rustls verified. No header, no query
+            // parameter, no body field is consulted anywhere in this path.
             let fingerprint = {
                 let (_, connection) = tls_stream.get_ref();
                 connection
@@ -77,23 +139,51 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .extensions_mut()
                             .insert(ClientFingerprint(fingerprint));
                     }
-                    let response = tower::ServiceExt::oneshot(app, request)
-                        .await
-                        .unwrap_or_else(|_| {
-                            // Never describe an internal failure to the caller.
-                            let mut response = axum::response::IntoResponse::into_response(
-                                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                            );
-                            *response.status_mut() = axum::http::StatusCode::INTERNAL_SERVER_ERROR;
-                            response
-                        });
+                    let response = match tokio::time::timeout(
+                        REQUEST_TIMEOUT,
+                        tower::ServiceExt::oneshot(app, request),
+                    )
+                    .await
+                    {
+                        Ok(Ok(response)) => response,
+                        // timed out or the service failed: answer opaquely
+                        _ => internal_error(),
+                    };
                     Ok::<_, std::convert::Infallible>(response)
                 }
             });
 
-            let _ = ConnectionBuilder::new(TokioExecutor::new())
-                .serve_connection(TokioIo::new(tls_stream), service)
-                .await;
+            let _ = tokio::time::timeout(
+                CONNECTION_LIFETIME,
+                ConnectionBuilder::new(TokioExecutor::new())
+                    .serve_connection(TokioIo::new(tls_stream), service),
+            )
+            .await;
         });
+    }
+}
+
+fn internal_error() -> hyper::Response<axum::body::Body> {
+    // Never describe an internal failure to the caller.
+    axum::response::IntoResponse::into_response(axum::http::StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+/// Accept only loopback literals; a hostname could resolve anywhere.
+fn is_loopback(bind: &str) -> bool {
+    let host = bind.rsplit_once(':').map(|(host, _)| host).unwrap_or(bind);
+    matches!(host, "127.0.0.1" | "::1" | "[::1]")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_loopback_addresses_are_accepted_for_management() {
+        assert!(is_loopback("127.0.0.1:8082"));
+        assert!(is_loopback("[::1]:8082"));
+        assert!(!is_loopback("0.0.0.0:8082"));
+        assert!(!is_loopback("192.168.1.5:8082"));
+        assert!(!is_loopback("example.invalid:8082"));
     }
 }

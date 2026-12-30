@@ -1,0 +1,77 @@
+# Deployment notes — intelligence API (slice C)
+
+Status: development. No production deployment, no production approval.
+
+## Listeners
+
+| Listener | Default | Auth | Purpose |
+|---|---|---|---|
+| API | `127.0.0.1:8443` (`MB_BIND`) | **mutual TLS** | all `/v1/*` endpoints |
+| Management | `127.0.0.1:8082` (`MB_MANAGEMENT_BIND`) | none, **loopback only** | `GET /healthz` |
+
+The management listener refuses to start on a non-loopback address: a liveness
+endpoint on a public interface tells anyone who can reach the port that the service
+exists and how it is doing. If a supervisor needs to reach it, use a sidecar that
+runs in the same network namespace, not a public bind.
+
+`/healthz` answers `{"status":"ok"}` and nothing else — no version, no tenant, no
+database state. There is deliberately **no** `/healthz` on the API listener: that
+listener rejects connections without a client certificate during the handshake, so a
+liveness endpoint there would be useless to a supervisor.
+
+## Configuration
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `MB_DATABASE_URL` | yes | PostgreSQL DSN |
+| `MB_TLS_CERT` | yes | server certificate (PEM) |
+| `MB_TLS_KEY` | yes | server private key (PEM) |
+| `MB_CA_BUNDLE` | yes | CA bundle that client certificates must chain to |
+| `MB_BIND` | no | API listener, default `127.0.0.1:8443` |
+| `MB_MANAGEMENT_BIND` | no | management listener, default `127.0.0.1:8082` |
+
+The service never sees a CA private key. Certificate issuance stays with the
+operator (ADR-0011). CI and tests generate a throwaway CA per run; no real key
+material is in the repository.
+
+## Lifetime limits
+
+| Limit | Value | Why |
+|---|---|---|
+| connection lifetime | 15 min | a revoked certificate cannot ride an established session indefinitely |
+| request timeout | 30 s | bounds how long an already-started request survives a revocation |
+
+There is no connection registry. A revocation takes effect on the **next** request,
+because the device identity is re-resolved from the database on every request. A
+request already in flight finishes within the 30-second bound.
+
+## What revocation does and does not do
+
+| Mechanism | Implemented | Effect |
+|---|---|---|
+| device revocation in the database | yes | next request is refused (identity no longer resolves) |
+| short certificate lifetimes | operator's job | limits how long an unrevoked-but-stale certificate is valid |
+| CRL / OCSP | **no** | not implemented, not tested, not claimed |
+| terminating in-flight connections on revocation | **no** | residual window ≤ 30 s per the request timeout |
+
+Do not describe this deployment as "instant revocation". The honest statement is:
+a revoked device is refused on its next request, and an in-flight request ends within
+30 seconds.
+
+## Migration
+
+```bash
+MB_DATABASE_URL=… cargo run --bin migrate -- migrations
+```
+
+Migrations run once each, recorded in `public.schema_migrations`, guarded by an
+advisory lock so parallel callers cannot race. A failing migration leaves the
+previous state intact.
+
+## Not covered here
+
+Reverse-proxy termination is **not** supported in this release: the service
+terminates TLS itself. A proxy in front of it must pass the TCP connection through,
+not terminate TLS — otherwise the client certificate never reaches the service and
+every request is unauthenticated. A trusted-proxy mode with a documented
+authenticated proxy-to-service channel is future work.
