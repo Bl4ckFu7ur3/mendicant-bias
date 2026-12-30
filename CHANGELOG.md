@@ -27,3 +27,8 @@ All notable project changes are recorded here. The project is pre-alpha; version
 - Added `scripts/check_project.py`: internal Markdown links, YAML, TOML, JSON and shell syntax are now checked in CI and in `make check`.
 - Added `scripts/check_advisories.py` and a separate CI job: every locked crate is checked against OSV, and a failed query exits non-zero instead of looking green.
 - Behaviour matrix extended to 12 cases, including unreadable system metadata and caller-environment isolation.
+
+### Cross-distribution validation
+- Added `tests/cross-distro/` with real Debian, Ubuntu and Rocky Linux binaries and package indexes (8 scenarios).
+- Fixed: an empty `dpkg-query` result with no status database is now reported as a warning instead of a clean empty inventory.
+- Behaviour matrix gained case 13 for the missing status database.

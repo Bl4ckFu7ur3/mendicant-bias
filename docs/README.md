@@ -29,6 +29,7 @@ solche gekennzeichnet und dürfen nicht als umgesetzter Funktionsstand gelesen w
 | Dokument | Inhalt |
 |---|---|
 | [PHASE_1_VALIDATION.md](PHASE_1_VALIDATION.md) | Prüfmatrix, Befunde, Regressionstests, offene Punkte |
+| [CROSS_DISTRO_RESULTS.md](CROSS_DISTRO_RESULTS.md) | Echte Debian-/Ubuntu-/Rocky-Binaries, 22 Prüfungen, Grenzen |
 | [RELEASE_STATUS.md](RELEASE_STATUS.md) | Entwicklungsstand, was fehlt |
 | [PUBLICATION_CHECKLIST.md](PUBLICATION_CHECKLIST.md) | Veröffentlichungs-Checkliste |
 | [UPLOAD_GUIDE.md](UPLOAD_GUIDE.md) | Wie das Repository geprüft und veröffentlicht wird |

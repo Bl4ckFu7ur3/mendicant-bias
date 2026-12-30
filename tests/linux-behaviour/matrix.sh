@@ -90,10 +90,13 @@ assert "dpkg: non-installed states dropped" "$WORK/1.json" "sorted(p['name'] for
 assert "dpkg: epoch preserved" "$WORK/1.json" "[p['version'] for p in pi['packages'] if p['name']=='g++']==['4:12.2.0-3']"
 schema_ok "1" "$WORK/1.json"
 
-echo "### 2 dpkg: empty list"
+echo "### 2 dpkg: empty list with an existing (empty) status database"
 FB=$(mkfb empty); printf '#!/usr/bin/bash\nexit 0\n' > "$FB/dpkg-query"; chmod +x "$FB/dpkg-query"
+: > "$WORK/empty-status"
+EXTRA_BWRAP=(--tmpfs /var/lib --dir /var/lib/dpkg --ro-bind "$WORK/empty-status" /var/lib/dpkg/status)
 run_agent "$FB" "$WORK/2.json"
-assert "dpkg: empty list" "$WORK/2.json" "pi['count']==0 and pi['packages']==[]"
+EXTRA_BWRAP=()
+assert "dpkg: empty list" "$WORK/2.json" "pi['count']==0 and pi['packages']==[] and pi['warning'] is None"
 schema_ok "2" "$WORK/2.json"
 
 echo "### 3 dpkg: non-zero exit"
@@ -199,6 +202,15 @@ EXTRA_BWRAP=()
 assert "environment not inherited" "$WORK/12.json" \
   "pi['packages'][0]['name']=='unset' and pi['packages'][1]['name']=='C'"
 schema_ok "12" "$WORK/12.json"
+
+# 13: an empty result without a status database must not look like a clean,
+# empty system. dpkg-query exits 0 and prints nothing in that case.
+echo "### 13 empty result without a dpkg status database"
+FB=$(mkfb nodb); printf '#!/usr/bin/bash\nexit 0\n' > "$FB/dpkg-query"; chmod +x "$FB/dpkg-query"
+run_agent "$FB" "$WORK/13.json"
+assert "missing status db is flagged, not silently empty" "$WORK/13.json" \
+  "pi['count']==0 and 'status database not found' in (pi['warning'] or '')"
+schema_ok "13" "$WORK/13.json"
 
 rm -rf "$WORK"
 echo

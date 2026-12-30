@@ -101,6 +101,31 @@ Every JSON output in the matrix was additionally validated against `schemas/host
 
 `child.kill()` signals only the direct child. A descendant of a collector wrapper can survive the timeout as an orphan until it finishes on its own. Real `dpkg-query` and `rpm` do not fork, so this does not affect a stock system; it matters only if the absolute path is replaced by a wrapper script. Fixing it would require putting the child in its own process group and signalling the group, which needs either a `libc` dependency or `unsafe` FFI — a larger decision than this increment warrants. The agent itself no longer waits for such a process.
 
+## Cross-distribution validation (2026-12-30)
+
+Real distribution binaries and package indexes instead of stubs: Debian 12
+(63,436 packages), Ubuntu 24.04 LTS and Rocky Linux 9.5 with a genuine rpm
+database. 22 checks, 0 failures. Full method, cases and limits in
+[CROSS_DISTRO_RESULTS.md](CROSS_DISTRO_RESULTS.md) and `tests/cross-distro/`.
+
+One additional defect was found and fixed there:
+
+### D3 — An empty dpkg result looked like a clean, empty system
+
+`dpkg-query` exits 0 and prints nothing when `/var/lib/dpkg` is empty or the status
+database is missing. The agent reported `count: 0, warning: null`, which is
+indistinguishable from a system without packages. In Phase 2 that would have
+produced a silent `no_known_match` for the whole machine.
+
+Fix: an empty result is now flagged when `/var/lib/dpkg/status` does not exist.
+Behaviour-matrix case 13 and cross-distro case D6 cover it.
+
+### Still open after this pass
+
+- No fully installed system (triggers, maintainer scripts, file lists).
+- No SELinux/AppArmor enforcement during the tests.
+- No independent review.
+
 ## Audit pass (2026-12-30)
 
 A second, adversarial pass over the published tree found one real defect and three gaps in the verification chain.
