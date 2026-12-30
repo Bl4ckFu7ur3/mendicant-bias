@@ -1,8 +1,10 @@
-//! Phase 3 intelligence network MVP: data model and tenant-safe persistence.
+//! Phase 3 intelligence network MVP: data model, tenant-safe persistence and the
+//! HTTP surface for slice C.
 //!
-//! Scope of this crate: the foundation the API needs — versioned models,
-//! migrations, tenant-scoped database access, and the workflow state machine.
-//! It deliberately contains no HTTP layer, no signing, no bundle distribution.
+//! Scope: versioned models, migrations, tenant-scoped database access, the workflow
+//! state machine, and an HTTP layer that terminates mTLS and derives the device
+//! identity from the verified client certificate. It deliberately contains no
+//! signing, no bundle distribution and no billing.
 //!
 //! Design rules that the code enforces rather than documents:
 //!
@@ -16,11 +18,14 @@
 
 pub mod db;
 pub mod error;
+pub mod http;
+pub mod identity;
 pub mod model;
+pub mod tls;
 pub mod workflow;
 
 pub use error::Error;
 
 /// Schema version of the models in this crate. Bumped whenever a serialized
 /// field changes meaning, so clients can reject what they do not understand.
-pub const SCHEMA_VERSION: &str = "1.0.0";
+pub const SCHEMA_VERSION: &str = "1.0";

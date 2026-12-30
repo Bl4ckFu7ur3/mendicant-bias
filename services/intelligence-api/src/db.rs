@@ -17,6 +17,7 @@ use std::path::Path;
 use tokio_postgres::NoTls;
 use uuid::Uuid;
 
+#[derive(Clone)]
 pub struct Database {
     pool: Pool,
 }

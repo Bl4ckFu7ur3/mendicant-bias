@@ -25,8 +25,21 @@ uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 sha2 = "0.11"
 
+# HTTP and TLS. rustls does the certificate work; this crate never parses or
+# validates a certificate itself, it only takes the fingerprint rustls verified.
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+tower = "0.5"
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+rustls-pemfile = "2"
+hex = "0.4"
+
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+# throwaway CA and client certificates for the TLS tests only
+rcgen = "0.13"
 
 # Independent of the repository workspace on purpose: the endpoint agent keeps
 # its own dependency set and build time. CI builds both separately.
