@@ -43,6 +43,7 @@
 | False-positive match | Unnecessary disruptive action | Version-aware matching, confidence/unknown state, no auto-remediation, feedback loop |
 | Stale mitigation | Regressions or weakened security | Expiry, source refresh, version scope, health checks, revocation and rollback |
 | Privacy overcollection | Unnecessary personal or business data exposed | Local-first, allowlisted fields, opt-in sharing, retention limits, user preview |
+| Caller environment tampering | Collector reads a redirected package database or a hostile rpm macro file, so the inventory — and later the vulnerability verdict — is wrong | Collector environment is cleared; only `LC_ALL=C`, `LANG=C` and `PATH` are set; regression test and behaviour-matrix case 12 |
 
 ## Non-negotiable safeguards
 

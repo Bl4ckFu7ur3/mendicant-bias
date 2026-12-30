@@ -23,6 +23,7 @@ REAL="$WORK/realbin"
 mkdir -p "$REAL"
 
 pass=0; fail=0
+EXTRA_BWRAP=()
 note() { echo "PASS  $*"; pass=$((pass+1)); }
 bad()  { echo "FAIL  $*"; fail=$((fail+1)); }
 
@@ -43,7 +44,7 @@ mkfb() {
 run_agent() {
   local fb="$1" out="$2"; shift 2
   bwrap --bind / / --tmpfs /usr/bin --ro-bind "$fb" /usr/bin \
-        --dev-bind /dev /dev --proc /proc --unshare-net \
+        --dev-bind /dev /dev --proc /proc --unshare-net "${EXTRA_BWRAP[@]}" \
         "$BIN" "$@" > "$out" 2>"$out.err"
 }
 
@@ -166,6 +167,38 @@ chmod +x "$FB/dpkg-query"
 run_agent "$FB" "$WORK/10.json"
 assert "malformed rows dropped" "$WORK/10.json" "pi['count']==2"
 schema_ok "10" "$WORK/10.json"
+
+# 11: neither /etc/os-release nor the kernel release is readable. The report
+# must still be produced, with null metadata instead of a crash or a guess.
+echo "### 11 system metadata unavailable"
+FB=$(mkfb noinfo)
+EXTRA_BWRAP=(--tmpfs /etc --tmpfs /proc/sys/kernel)
+run_agent "$FB" "$WORK/11.json"
+EXTRA_BWRAP=()
+if [ -s "$WORK/11.json" ]; then
+  assert "metadata missing -> null, no crash" "$WORK/11.json" \
+    "d['os_pretty_name'] is None and d['kernel_release'] is None and pi['manager'] is None"
+  schema_ok "11" "$WORK/11.json"
+else
+  bad "metadata missing -> no output at all"
+fi
+
+# 12: the collector must not inherit the caller's environment. DPKG_ADMINDIR
+# redirects the package database and LC_ALL changes sorting and error text.
+echo "### 12 collector ignores the caller environment"
+FB=$(mkfb enviso)
+cat > "$FB/dpkg-query" <<'EOS'
+#!/usr/bin/bash
+printf 'installed\t%s\t1\tamd64\n' "${DPKG_ADMINDIR:-unset}"
+printf 'installed\t%s\t1\tamd64\n' "${LC_ALL:-unset}"
+EOS
+chmod +x "$FB/dpkg-query"
+EXTRA_BWRAP=(--setenv DPKG_ADMINDIR /tmp/hostile-admindir --setenv LC_ALL de_DE.UTF-8)
+run_agent "$FB" "$WORK/12.json"
+EXTRA_BWRAP=()
+assert "environment not inherited" "$WORK/12.json" \
+  "pi['packages'][0]['name']=='unset' and pi['packages'][1]['name']=='C'"
+schema_ok "12" "$WORK/12.json"
 
 rm -rf "$WORK"
 echo
