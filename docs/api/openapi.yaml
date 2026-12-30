@@ -15,6 +15,51 @@ tags:
   - name: research
   - name: intelligence
 paths:
+  /v1/devices/me:
+    get:
+      operationId: getCurrentDevice
+      summary: Identität des authentifizierten Geräts
+      description: >-
+        Gibt Tenant- und Device-ID des Geräts zurück, dessen Zertifikat die Anfrage
+        authentifiziert hat. Die Identität stammt ausschließlich aus dem verifizierten
+        Client-Zertifikat; kein Header und kein Request-Feld beeinflusst sie.
+      security:
+        - MutualTLS: []
+      responses:
+        "200":
+          description: Das authentifizierte Gerät
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [device_id, tenant_id]
+                properties:
+                  device_id:
+                    type: string
+                    format: uuid
+                  tenant_id:
+                    type: string
+                    format: uuid
+        "401":
+          description: Kein Client-Zertifikat (bereits im TLS-Handshake abgelehnt)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Zertifikat gültig, aber keinem aktiven Gerät zugeordnet
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "500":
+          description: Interner Fehler; enthält keine Details
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+
   /v1/device-enrollments:
     post:
       tags: [enrollment]
@@ -300,7 +345,21 @@ paths:
         'default': {$ref: '#/components/responses/Problem'}
 components:
   securitySchemes:
+    # Device authentication is mutual TLS (ADR-0011). The service validates the
+    # client certificate against the operator's CA bundle and maps its SHA-256
+    # fingerprint to exactly one active device. No header, token or cookie is
+    # consulted, and an unregistered certificate is not an identity.
+    MutualTLS:
+      type: mutualTLS
+      description: >-
+        Client certificate required. Chain, validity, key usage and client EKU are
+        validated by the service; the certificate fingerprint is then resolved to a
+        device. Requests without a registered certificate are rejected during the
+        TLS handshake or with 401/403.
     DeviceDPoP:
+      # Not used by the MVP. Kept documented as the later alternative for clients
+      # that cannot present a certificate (ADR-0011); OpenAPI 3.1 has no
+      # `deprecated` field on security schemes, so this note carries the meaning.
       type: http
       scheme: DPoP
       description: >-
@@ -377,6 +436,27 @@ components:
           schema: {$ref: '#/components/responses/Problem/content/application~1problem+json/schema'}
 
   schemas:
+    Problem:
+      type: object
+      additionalProperties: false
+      description: RFC 9457 problem document. Every error response uses this shape.
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri
+          description: Stable identifier of the error kind.
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 100
+          maximum: 599
+        detail:
+          type: string
+        instance:
+          type: string
+          format: uri-reference
     EnrollmentCreateRequest:
       type: object
       additionalProperties: false
