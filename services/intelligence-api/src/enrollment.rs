@@ -24,7 +24,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use base64::Engine as _;
 use chrono::{DateTime, Utc};
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -97,32 +97,53 @@ fn new_secret() -> String {
     hex::encode(bytes)
 }
 
-/// Parse a base64 Ed25519 public key. `None` for anything that is not exactly a valid
-/// 32-byte point - a malformed key must never reach the database.
+/// Parse a base64 Ed25519 public key.
+///
+/// Rejects everything that is not a usable *strong* key:
+///
+/// * wrong base64, wrong length, not a curve point;
+/// * **small-order points** - `VerifyingKey::from_bytes` accepts them, and with a key of
+///   order 1 the identity element verifies a forged signature `(R = basepoint, S = 1)`
+///   against *any* challenge without a private key existing. Accepting such a key would
+///   make the whole possession proof worthless; the independent review found exactly
+///   this, reproduced against this crate.
 pub fn parse_public_key(encoded: &str) -> Option<VerifyingKey> {
     let raw = b64().decode(encoded.trim()).ok()?;
     let bytes: [u8; 32] = raw.try_into().ok()?;
-    VerifyingKey::from_bytes(&bytes).ok()
+    let key = VerifyingKey::from_bytes(&bytes).ok()?;
+    if key.is_weak() {
+        return None;
+    }
+    Some(key)
 }
 
 /// Verify a signature over the challenge.
 ///
-/// Dalek's `Verifier` rejects malleable encodings; the strict variant is chosen
-/// deliberately, because a signature that verifies under a malleable encoding is not a
-/// proof of the private key.
+/// `verify_strict` and not `verify`. The non-strict variant accepts signatures against
+/// small-order public keys, so `(R = basepoint, S = 1)` verifies against *any* message for
+/// the identity element - a proof of possession of nothing. The previous version of this
+/// function used `verify` and its comment claimed the opposite; the independent review
+/// reproduced the forgery and this is the fix.
 pub fn verify_challenge_signature(
     public_key: &VerifyingKey,
     challenge: &str,
     signature_b64: &str,
 ) -> bool {
-    let Ok(signature_bytes) = b64().decode(signature_b64.trim()) else {
+    if public_key.is_weak() {
+        return false;
+    }
+    let Ok(signature_bytes) =
+        base64::engine::general_purpose::STANDARD.decode(signature_b64.trim())
+    else {
         return false;
     };
     let Ok(bytes) = <[u8; 64]>::try_from(signature_bytes) else {
         return false;
     };
     let signature = Signature::from_bytes(&bytes);
-    public_key.verify(challenge.as_bytes(), &signature).is_ok()
+    public_key
+        .verify_strict(challenge.as_bytes(), &signature)
+        .is_ok()
 }
 
 /// `POST /v1/device-enrollments` — operator issues a single-use invitation.
@@ -345,6 +366,86 @@ mod tests {
         for bad in ["", "!!!", &b64().encode([0u8; 63])] {
             assert!(!verify_challenge_signature(&key, "c", bad));
         }
+    }
+
+    // THE regression guard for the critical review finding. A small-order public key
+    // lets anyone "prove" possession of a key that has no private half.
+    #[test]
+    fn the_identity_point_is_rejected_as_a_public_key() {
+        let mut identity = [0u8; 32];
+        identity[0] = 1; // order 1: the neutral element
+        let encoded = b64().encode(identity);
+        assert!(
+            parse_public_key(&encoded).is_none(),
+            "the identity point must never be accepted as a device key"
+        );
+    }
+
+    #[test]
+    fn a_forged_signature_against_the_identity_point_does_not_verify() {
+        // dalek's `from_bytes` accepts the identity point; only `is_weak`/`verify_strict`
+        // refuse it. This test pins the behaviour so a future refactor cannot quietly
+        // go back to the lenient verifier.
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        let key = VerifyingKey::from_bytes(&identity).expect("dalek parses it");
+        assert!(key.is_weak(), "the identity point must be classified weak");
+
+        // R = basepoint, S = 1 - the classic forgery
+        let basepoint: [u8; 32] = [
+            0x58, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
+            0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
+            0x66, 0x66, 0x66, 0x66,
+        ];
+        let mut forged = [0u8; 64];
+        forged[..32].copy_from_slice(&basepoint);
+        forged[32] = 1;
+        let signature = b64().encode(forged);
+
+        for challenge in ["challenge-1", "totally-different", ""] {
+            assert!(
+                !verify_challenge_signature(&key, challenge, &signature),
+                "a forged signature must not verify, not even for {challenge:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_small_order_points_are_rejected() {
+        // y = -1 (order 2) and the order-8 points are the other classic weak inputs.
+        let mut minus_one = [0xffu8; 32];
+        minus_one[0] = 0xec;
+        minus_one[31] = 0x7f;
+        let weak_candidates = [
+            minus_one,
+            // a point of order 8
+            hex_to_32("c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a"),
+        ];
+        for candidate in weak_candidates {
+            let encoded = b64().encode(candidate);
+            assert!(
+                parse_public_key(&encoded).is_none(),
+                "a small-order point must be refused: {encoded}"
+            );
+        }
+    }
+
+    fn hex_to_32(hex: &str) -> [u8; 32] {
+        let mut out = [0u8; 32];
+        for (index, byte) in out.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).expect("hex");
+        }
+        out
+    }
+
+    #[test]
+    fn a_strong_key_still_works() {
+        // The guard must not reject legitimate keys.
+        let (signing, public) = keypair();
+        let key = parse_public_key(&public).expect("a normal key is accepted");
+        assert!(!key.is_weak());
+        let signature = b64().encode(signing.sign(b"c").to_bytes());
+        assert!(verify_challenge_signature(&key, "c", &signature));
     }
 
     #[test]

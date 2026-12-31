@@ -757,12 +757,22 @@ impl Database {
     }
 
     /// Consume one attempt and store the challenge.
+    ///
+    /// The public key is validated here, not only in the HTTP handler: a database layer
+    /// that stores whatever string it is handed would let any future caller (a job, a
+    /// second endpoint, a test) bind a value that is not a key at all. The review found
+    /// exactly that - the existing tests bound `pk-<uuid>` values.
     pub async fn claim_invitation(
         &self,
         secret_hash: &str,
         challenge: &str,
         public_key: &str,
     ) -> Result<Option<(Uuid, chrono::DateTime<chrono::Utc>)>> {
+        if crate::enrollment::parse_public_key(public_key).is_none() {
+            return Err(Error::Validation(
+                "public_key must be a strong base64 Ed25519 key".to_string(),
+            ));
+        }
         let Some((tenant_id, _)) = self.resolve_invitation(secret_hash).await? else {
             return Ok(None);
         };
