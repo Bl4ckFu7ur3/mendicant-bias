@@ -46,6 +46,10 @@ jobs:
       MB_DATABASE_URL: "host=localhost port=5432 user=postgres password=postgres dbname=mendicant"
       MB_OWNER_DATABASE_URL: "host=localhost port=5432 user=postgres password=postgres dbname=mendicant"
       MB_TEST_DATABASE_URL: "host=localhost port=5432 user=mb_probe password=probe dbname=mendicant"
+      # The least-privilege login role from migration 0011. Without this variable the
+      # RLS tests that prove the *service* can write at all silently skip - the review
+      # found exactly that in the first version of this workflow.
+      MB_API_DATABASE_URL: "host=localhost port=5432 user=mb_api password=mb_api_local_dev_only dbname=mendicant"
       # own database for the legacy-quarantine probe: it starts from 0001 and needs
       # a clean schema of its own
       MB_QUARANTINE_DATABASE_URL: "host=localhost port=5432 user=postgres password=postgres dbname=quarantine_probe"

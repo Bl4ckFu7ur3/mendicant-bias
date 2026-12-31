@@ -31,6 +31,8 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 tower = "0.5"
+# bounded body collection for the outermost size guard; already in the tree via axum
+http-body-util = "0.1"
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 rustls-pemfile = "2"
@@ -41,6 +43,8 @@ getrandom = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 # throwaway CA and client certificates for the TLS tests only
 rcgen = "0.13"
+# builds request bodies without a size hint, for the streaming limit tests
+futures-util = { version = "0.3", default-features = false }
 
 # Independent of the repository workspace on purpose: the endpoint agent keeps
 # its own dependency set and build time. CI builds both separately.

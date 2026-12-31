@@ -459,7 +459,7 @@ impl Database {
 
         let Some(row) = transaction
             .query_opt(
-                "SELECT id, state, assigned_role, created_at, updated_at
+                "SELECT id, state, assigned_role, created_at, updated_at, review_round
                    FROM tenant_data.research_case
                   WHERE id = $1 AND tenant_id = $2",
                 &[&case_id, &tenant_id],
@@ -482,7 +482,7 @@ impl Database {
 
         let approvals: Vec<crate::research::ApprovalRecord> = transaction
             .query(
-                "SELECT actor_id, actor_role, decision, occurred_at
+                "SELECT actor_id, actor_role, decision, object_digest, review_round, occurred_at
                    FROM audit.case_approval
                   WHERE case_id = $1
                   ORDER BY occurred_at",
@@ -494,10 +494,13 @@ impl Database {
                 actor_id: row.get("actor_id"),
                 actor_role: row.get("actor_role"),
                 decision: row.get("decision"),
+                object_digest: row.get("object_digest"),
+                review_round: row.get("review_round"),
                 occurred_at: row.get("occurred_at"),
             })
             .collect();
 
+        let round: i32 = row.get("review_round");
         transaction.commit().await?;
         Ok(Some(crate::research::CaseDetail {
             id: row.get("id"),
@@ -505,6 +508,7 @@ impl Database {
             assigned_role: row.get("assigned_role"),
             created_at: row.get("created_at"),
             updated_at: row.get("updated_at"),
+            review_round: round,
             report_ids: reports,
             approvals,
         }))
@@ -583,7 +587,10 @@ impl Database {
         Ok(())
     }
 
-    /// Record one decision and return every approval of the case.
+    /// Record one decision and return the current round plus every decision of it.
+    ///
+    /// The round and the digest are taken from the case and the request by the database
+    /// function, so a client cannot vote in a round it did not see.
     #[allow(clippy::too_many_arguments)]
     pub async fn record_approval(
         &self,
@@ -593,7 +600,7 @@ impl Database {
         actor_role: &str,
         decision: crate::workflow::Decision,
         object_digest: &str,
-    ) -> Result<Vec<crate::research::ApprovalRecord>> {
+    ) -> Result<(i32, Vec<crate::research::ApprovalRecord>)> {
         let decision_text = match decision {
             crate::workflow::Decision::Approve => "approve",
             crate::workflow::Decision::Reject => "reject",
@@ -604,27 +611,22 @@ impl Database {
         let transaction = client.transaction().await?;
         set_tenant(&transaction, tenant_id).await?;
 
-        transaction
-            .execute(
-                "INSERT INTO audit.case_approval
-                    (id, tenant_id, case_id, actor_id, actor_role, decision, object_digest)
-                 VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6)",
-                &[
-                    &tenant_id,
-                    &case_id,
-                    &actor,
-                    &actor_role,
-                    &decision_text,
-                    &object_digest,
-                ],
+        let row = transaction
+            .query_one(
+                "SELECT review_round FROM tenant_data.record_case_approval($1,$2,$3,$4,$5,$6) LIMIT 1",
+                &[&tenant_id, &case_id, &actor.to_string(), &actor_role.to_string(),
+                  &decision_text.to_string(), &object_digest.to_string()],
             )
             .await?;
+        let round: i32 = row.get("review_round");
 
         let records: Vec<crate::research::ApprovalRecord> = transaction
             .query(
-                "SELECT actor_id, actor_role, decision, occurred_at
-                   FROM audit.case_approval WHERE case_id = $1 ORDER BY occurred_at",
-                &[&case_id],
+                "SELECT actor_id, actor_role, decision, object_digest, review_round, occurred_at
+                   FROM audit.case_approval
+                  WHERE case_id = $1 AND review_round = $2
+                  ORDER BY occurred_at",
+                &[&case_id, &round],
             )
             .await?
             .iter()
@@ -632,12 +634,14 @@ impl Database {
                 actor_id: row.get("actor_id"),
                 actor_role: row.get("actor_role"),
                 decision: row.get("decision"),
+                object_digest: row.get("object_digest"),
+                review_round: row.get("review_round"),
                 occurred_at: row.get("occurred_at"),
             })
             .collect();
 
         transaction.commit().await?;
-        Ok(records)
+        Ok((round, records))
     }
 
     /// Revoke a device of this tenant.

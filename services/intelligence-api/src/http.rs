@@ -19,6 +19,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
+use http_body_util::BodyExt;
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -32,6 +33,28 @@ pub struct ClientFingerprint(pub String);
 #[derive(Clone)]
 pub struct AppState {
     pub database: Database,
+    /// Counts identity-resolution attempts against the database.
+    ///
+    /// It exists so a test can prove a negative: that an oversized request never
+    /// reaches the resolver. A status-code assertion alone cannot show that, because
+    /// 413 and "the resolver failed and we answered 500" look different only by luck.
+    pub identity_lookups: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl AppState {
+    /// State with a fresh counter. Production uses this too - the counter is one
+    /// atomic increment per request and costs nothing measurable.
+    pub fn new(database: Database) -> Self {
+        Self {
+            database,
+            identity_lookups: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        }
+    }
+
+    pub fn lookups(&self) -> usize {
+        self.identity_lookups
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
 /// RFC 9457 problem document. Field names are the registered ones.
@@ -195,6 +218,8 @@ pub fn admin_router(state: Arc<AppState>) -> Router {
             state.clone(),
             require_admin_identity,
         ))
+        // outermost: every admin mutation route accepts a body
+        .layer(axum::middleware::from_fn(enforce_body_limit))
         .with_state(state)
 }
 
@@ -215,6 +240,9 @@ async fn require_admin_identity(
         return Problem::missing_certificate().into_response();
     };
 
+    state
+        .identity_lookups
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     match state.database.resolve_admin(&fingerprint).await {
         Ok(Some((tenant_id, role))) => {
             let identity = AdminIdentity {
@@ -241,24 +269,46 @@ async fn require_admin_identity(
     }
 }
 
-/// Refuse an oversized request before anything else runs.
+/// Enforce the request-body limit at the outermost boundary, for **every** route
+/// that can carry a body, before any identity resolution runs.
 ///
-/// `DefaultBodyLimit` only applies when the body is extracted - by then the identity
-/// middleware has already queried the database. That ordering lets an unauthenticated
-/// caller with a huge `Content-Length` trigger lookups it never pays for. This layer
-/// sits outermost and answers 413 immediately.
-async fn early_body_limit(request: Request, next: Next) -> Response {
-    let declared = request
+/// Why this is not just `DefaultBodyLimit`: that limit applies when the handler
+/// extracts the body. By then the identity middleware has already resolved the
+/// certificate fingerprint against the database. The review was right that this
+/// ordering matters - an unauthenticated caller with an oversized body would buy
+/// database lookups before being refused.
+///
+/// Why this is not just a `Content-Length` check: a chunked request has no declared
+/// length. The body is therefore collected through `Limited`, which stops at
+/// `MAX_BODY_BYTES` and errors instead of growing. The buffer is bounded by that same
+/// constant, so no unbounded buffering can happen, and the buffered copy is handed to
+/// the next layer unchanged.
+///
+/// Order: declared length (cheap refusal) -> bounded collection (the real gate).
+async fn enforce_body_limit(request: Request, next: Next) -> Response {
+    let limit = crate::incidents::MAX_BODY_BYTES;
+
+    // Fast path: a declared length over the limit is refused without touching the body.
+    if let Some(declared) = request
         .headers()
         .get(axum::http::header::CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<usize>().ok());
-
-    if let Some(length) = declared {
-        if length > crate::incidents::MAX_BODY_BYTES {
-            return Problem::payload_too_large(crate::incidents::MAX_BODY_BYTES).into_response();
+        .and_then(|value| value.parse::<usize>().ok())
+    {
+        if declared > limit {
+            return Problem::payload_too_large(limit).into_response();
         }
     }
+
+    // Slow path: collect the body through a hard bound. A chunked body that exceeds
+    // the limit fails here, before identity resolution and before any handler runs.
+    let (parts, body) = request.into_parts();
+    let collected = match http_body_util::Limited::new(body, limit).collect().await {
+        Ok(collected) => collected,
+        Err(_) => return Problem::payload_too_large(limit).into_response(),
+    };
+
+    let request = Request::from_parts(parts, axum::body::Body::from(collected.to_bytes()));
     next.run(request).await
 }
 
@@ -282,6 +332,8 @@ pub fn enrollment_router(state: Arc<AppState>) -> Router {
             axum::routing::post(crate::enrollment::complete),
         )
         .layer(axum::middleware::from_fn(require_certificate_only))
+        // outermost: claim and complete both carry a body
+        .layer(axum::middleware::from_fn(enforce_body_limit))
         .with_state(state)
 }
 
@@ -328,7 +380,7 @@ pub fn device_router(state: Arc<AppState>) -> Router {
         // Outermost: in axum the *last* layer added runs first. The size has to be
         // settled before identity resolution queries the database, otherwise an
         // unauthenticated caller with a huge Content-Length buys lookups for free.
-        .layer(axum::middleware::from_fn(early_body_limit))
+        .layer(axum::middleware::from_fn(enforce_body_limit))
         .with_state(state)
 }
 
@@ -350,6 +402,9 @@ async fn require_device_identity(
         return Problem::missing_certificate().into_response();
     };
 
+    state
+        .identity_lookups
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     match DeviceIdentity::resolve(&state.database, &fingerprint).await {
         Ok(Some(identity)) => {
             request.extensions_mut().insert(identity);

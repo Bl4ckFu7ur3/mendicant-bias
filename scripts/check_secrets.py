@@ -1,19 +1,29 @@
 #!/usr/bin/env python3
-"""Scan the repository for secrets that should never be committed.
+"""Scan the **tracked working tree** for credential patterns.
 
-The acceptance matrix (C-15) claims no secrets end up in logs or the tree. Until now
-that claim rested on discipline. This script makes it a check.
+What this does, exactly:
 
-Design choices:
+* it runs `git ls-files`, so it sees the currently tracked files of the checkout -
+  **not** the Git history, not untracked runtime files, not artefacts, not logs;
+* it matches a finite list of nine credential shapes (see `PATTERNS`);
+* it skips a visible allowlist of paths, each with a stated reason, and files whose
+  suffix is listed in `SKIP_SUFFIXES`.
 
-* **Patterns are specific, not clever.** A generic "high entropy string" rule produces
-  noise that people learn to ignore. Each pattern here matches a credential format
-  that has no business in a source tree.
-* **Allowlist is explicit and visible.** Test fixtures and CI database passwords are
-  listed by path, so a reviewer can see what is exempt and why.
-* **Exit code matters.** Any finding fails the build; there is no warning mode.
+What this therefore does **not** prove:
 
-Usage: python3 scripts/check_secrets.py [--verbose]
+* that no secret exists in an earlier commit (history scanning is a separate,
+  optional pre-release task - see `docs/DEPLOYMENT.md`; purging history needs the
+  owner's explicit approval);
+* that no secret reaches process stdout/stderr at runtime (that is a deployment gate,
+  not something a static check can assert);
+* that every credential format is covered - only these nine.
+
+`SKIP_SUFFIXES` includes `.lock`: lockfiles are generated, frequently contain hashes
+that resemble credentials, and are re-created by the package manager, so a finding
+there is noise. The trade-off is stated rather than silent: a credential pasted into a
+lockfile would not be reported by this scanner.
+
+Exit code is the point: any finding fails the build. There is no warning mode.
 """
 
 from __future__ import annotations

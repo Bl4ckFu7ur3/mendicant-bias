@@ -22,7 +22,9 @@
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder as ConnectionBuilder;
 use intelligence_api::db::Database;
-use intelligence_api::http::{device_router, health_router, AppState, ClientFingerprint};
+use intelligence_api::http::{
+    admin_router, device_router, enrollment_router, health_router, AppState, ClientFingerprint,
+};
 use intelligence_api::identity::fingerprint_of_der;
 use intelligence_api::tls;
 use std::sync::Arc;
@@ -63,7 +65,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?));
 
     let database = Database::connect(&database_url, 8)?;
-    let state = Arc::new(AppState { database });
+    let state = Arc::new(AppState::new(database));
 
     // ------------------------------------------------------------ management
     let management_app = health_router(state.clone());
@@ -100,7 +102,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // No /healthz here: the API listener is mTLS-only, and a liveness endpoint that
     // requires a client certificate is useless to a supervisor. Management lives on
     // its own loopback listener.
-    let app = device_router(state);
+    // All three operator/device surfaces, on the same mTLS listener. Missing one here
+    // means the endpoints exist and are unreachable - which is exactly what happened
+    // before this fix: enrollment and admin were built but never mounted.
+    let app = device_router(state.clone())
+        .merge(enrollment_router(state.clone()))
+        .merge(admin_router(state));
     let listener = TcpListener::bind(&api_bind).await?;
     println!("api on https://{api_bind} (client certificate required)");
 

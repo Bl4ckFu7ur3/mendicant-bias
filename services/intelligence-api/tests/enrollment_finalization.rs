@@ -35,13 +35,14 @@ async fn finalize(
     let client = database.pool().get().await.expect("connection");
     client
         .query(
-            "SELECT * FROM tenant_data.finalize_enrollment($1, $2, $3, $4, $5)",
+            "SELECT * FROM tenant_data.finalize_enrollment_with_challenge($1,$2,$3,$4,$5,$6)",
             &[
                 &enrollment,
                 &tenant,
                 &device,
                 &fingerprint,
                 &"0.1.0".to_string(),
+                &"challenge".to_string(),
             ],
         )
         .await
@@ -175,13 +176,14 @@ async fn concurrent_finalization_allows_exactly_one_winner() {
         handles.push(tokio::spawn(async move {
             client
                 .query(
-                    "SELECT * FROM tenant_data.finalize_enrollment($1, $2, $3, $4, $5)",
+                    "SELECT * FROM tenant_data.finalize_enrollment_with_challenge($1,$2,$3,$4,$5,$6)",
                     &[
                         &enrollment,
                         &tenant,
                         &Uuid::new_v4(),
                         &fingerprint,
                         &"0.1.0".to_string(),
+                        &"challenge".to_string(),
                     ],
                 )
                 .await
@@ -347,8 +349,8 @@ async fn concurrent_fingerprint_conflict_leaves_the_loser_usable() {
         handles.push(tokio::spawn(async move {
             match client
                 .query(
-                    "SELECT * FROM tenant_data.finalize_enrollment($1, $2, $3, $4, $5)",
-                    &[&invitation, &tenant, &device, &shared, &"0.1.0".to_string()],
+                    "SELECT * FROM tenant_data.finalize_enrollment_with_challenge($1,$2,$3,$4,$5,$6)",
+                    &[&invitation, &tenant, &device, &shared, &"0.1.0".to_string(), &"challenge".to_string()],
                 )
                 .await
             {
