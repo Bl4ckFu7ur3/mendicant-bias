@@ -170,6 +170,10 @@ pub fn admin_router(state: Arc<AppState>) -> Router {
             "/v1/device-enrollments",
             axum::routing::post(crate::enrollment::create_invitation),
         )
+        .route(
+            "/v1/admin/devices/{device_id}/revoke",
+            axum::routing::post(crate::devices::revoke_device),
+        )
         // research: same operator identity, narrower permissions inside the handlers
         .route(
             "/v1/research/cases",

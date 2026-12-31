@@ -640,6 +640,62 @@ impl Database {
         Ok(records)
     }
 
+    /// Revoke a device of this tenant.
+    ///
+    /// Returns `None` when the device does not belong to this tenant (or does not
+    /// exist) - the caller must not be able to tell those apart.
+    /// Returns `Some(already_revoked)` otherwise; the call is idempotent.
+    pub async fn revoke_device(
+        &self,
+        tenant_id: Uuid,
+        device_id: Uuid,
+        actor: &str,
+        reason: &str,
+    ) -> Result<Option<bool>> {
+        let mut client = self.connection().await?;
+        let transaction = client.transaction().await?;
+        set_tenant(&transaction, tenant_id).await?;
+
+        let row = transaction
+            .query_opt(
+                "SELECT status FROM tenant_data.device
+                  WHERE id = $1 AND tenant_id = $2",
+                &[&device_id, &tenant_id],
+            )
+            .await?;
+        let Some(row) = row else {
+            transaction.commit().await?;
+            return Ok(None);
+        };
+        let already: bool = row.get::<_, String>("status") == "revoked";
+
+        if !already {
+            transaction
+                .execute(
+                    "UPDATE tenant_data.device
+                        SET status = 'revoked', revoked_at = now()
+                      WHERE id = $1 AND tenant_id = $2",
+                    &[&device_id, &tenant_id],
+                )
+                .await?;
+        }
+
+        // the audit event is written even for a repeated call: "someone tried to
+        // revoke this again at time X" is information worth keeping
+        transaction
+                .execute(
+                    "INSERT INTO audit.audit_event
+                        (id, tenant_id, actor_type, action, object_type, object_id, detail)
+                     VALUES (gen_random_uuid(), $1, 'admin', 'device.revoked',
+                             'device', $2, jsonb_build_object('actor', $3::text, 'reason', $4::text))",
+                    &[&tenant_id, &device_id, &actor.to_string(), &reason.to_string()],
+                )
+                .await?;
+
+        transaction.commit().await?;
+        Ok(Some(already))
+    }
+
     // ---------------------------------------------------------------- enrollment
 
     /// Create a single-use invitation. Only the hash of the secret is stored.
