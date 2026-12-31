@@ -200,6 +200,19 @@ GRANT SELECT, INSERT ON tenant_data.case_report TO mb_incident_write;
 ALTER FUNCTION tenant_data.consent_track_history() SECURITY DEFINER;
 ALTER FUNCTION tenant_data.consent_touch_updated_at() SECURITY DEFINER;
 
+-- A SECURITY DEFINER function still runs under FORCE RLS as its owner, and an audit
+-- trigger fires in contexts where app.tenant_id is not set. `row_security = off` cannot
+-- help here: PostgreSQL refuses it for an owner whose table has FORCE RLS ("query would
+-- be affected by a row-level security policy").
+--
+-- The honest solution is an explicit INSERT policy for the owner role. It is narrow by
+-- construction: mb_owner is NOLOGIN, is not a member of any API role, and reaches this
+-- table only through the trigger.
+DROP POLICY IF EXISTS audit_trigger_writes ON tenant_data.consent_history;
+CREATE POLICY audit_trigger_writes ON tenant_data.consent_history
+    FOR INSERT TO mb_owner
+    WITH CHECK (true);
+
 -- Sequences: `consent_history.id` is GENERATED ALWAYS AS IDENTITY, and the history
 -- trigger inserts into it on every consent change. Without USAGE on that sequence the
 -- INSERT fails with 42501 - a failure that only appears once the trigger fires, which is
