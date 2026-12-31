@@ -701,6 +701,70 @@ impl Database {
         Ok(Some(already))
     }
 
+    // ---------------------------------------------------------------- public feed
+    /// Published records after a cursor. The `approved` filter lives in the database
+    /// function, so this caller cannot forget it.
+    pub async fn public_records(
+        &self,
+        after_seq: i64,
+        limit: i32,
+    ) -> Result<Vec<(crate::intelligence::PublicRecord, i64)>> {
+        let client = self.connection().await?;
+        let rows = client
+            .query(
+                "SELECT id, kind, product, version_scope, confidence, valid_from,
+                        valid_until, published_at, seq
+                   FROM public_intel.records_after($1, $2)",
+                &[&after_seq, &limit],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|row| {
+                (
+                    crate::intelligence::PublicRecord {
+                        id: row.get("id"),
+                        kind: row.get("kind"),
+                        product: row.get("product"),
+                        version_scope: row.get("version_scope"),
+                        confidence: row.get("confidence"),
+                        valid_from: row.get("valid_from"),
+                        valid_until: row.get("valid_until"),
+                        published_at: row.get("published_at"),
+                    },
+                    row.get("seq"),
+                )
+            })
+            .collect())
+    }
+
+    /// One published record, or `None` - a draft is indistinguishable from a missing id.
+    pub async fn public_record(
+        &self,
+        record_id: Uuid,
+    ) -> Result<Option<crate::intelligence::PublicRecord>> {
+        let client = self.connection().await?;
+        let rows = client
+            .query(
+                "SELECT id, kind, product, version_scope, confidence, valid_from,
+                        valid_until, published_at
+                   FROM public_intel.intelligence_record
+                  WHERE id = $1 AND review_state = 'approved'",
+                &[&record_id],
+            )
+            .await?;
+        Ok(rows.first().map(|row| crate::intelligence::PublicRecord {
+            id: row.get("id"),
+            kind: row.get("kind"),
+            product: row.get("product"),
+            version_scope: row.get("version_scope"),
+            confidence: row.get("confidence"),
+            valid_from: row.get("valid_from"),
+            valid_until: row.get("valid_until"),
+            published_at: row.get("published_at"),
+        }))
+    }
+
     // ---------------------------------------------------------------- enrollment
 
     /// Create a single-use invitation. Only the hash of the secret is stored.

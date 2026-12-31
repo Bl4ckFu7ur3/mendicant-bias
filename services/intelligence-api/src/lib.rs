@@ -24,6 +24,7 @@ pub mod error;
 pub mod http;
 pub mod identity;
 pub mod incidents;
+pub mod intelligence;
 pub mod model;
 pub mod ratelimit;
 pub mod research;

@@ -23,7 +23,8 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder as ConnectionBuilder;
 use intelligence_api::db::Database;
 use intelligence_api::http::{
-    admin_router, device_router, enrollment_router, health_router, AppState, ClientFingerprint,
+    admin_router, device_router, enrollment_router, feed_router, health_router, AppState,
+    ClientFingerprint,
 };
 use intelligence_api::identity::fingerprint_of_der;
 use intelligence_api::tls;
@@ -144,7 +145,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // before this fix: enrollment and admin were built but never mounted.
     let app = device_router(state.clone())
         .merge(enrollment_router(state.clone()))
-        .merge(admin_router(state));
+        .merge(admin_router(state.clone()))
+        // The read-only public feed (slice D). Mounted for the same reason as the others:
+        // an endpoint that is built but never mounted exists and is unreachable.
+        .merge(feed_router(state));
     let listener = TcpListener::bind(&api_bind).await?;
     println!("api on https://{api_bind} (client certificate required)");
 
