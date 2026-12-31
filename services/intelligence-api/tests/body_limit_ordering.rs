@@ -1,11 +1,12 @@
-//! **Note on test sharpness.** On the device router, axum's own
-//! `DefaultBodyLimit` already refuses an oversized body in the `oneshot` path before
-//! the identity middleware runs, so those assertions would stay green even without
-//! `enforce_body_limit`. The test that actually proves the guard is
-//! `the_limit_applies_to_operator_and_enrollment_routes`: the admin and enrollment
-//! routers have no `DefaultBodyLimit`, and their case fails with 500 (identity
-//! resolution reached) as soon as `enforce_body_limit` is removed. This is written
-//! down rather than dressed up.
+//! **Note on test sharpness, measured rather than assumed.** Removing
+//! `enforce_body_limit` from the device router keeps the device assertions green:
+//! Measured: without the layer the oversized device request still answers 413 with
+//! `lookups() == 0`, so axum's own `DefaultBodyLimit` already refuses before identity
+//! resolution in this `oneshot` path. I could not pin down *why* it refuses that
+//! early - it is documented here as an observation, not as an explanation, and the
+//! note is not a licence to delete the outer guard: it is the only guard on the admin
+//! and enrollment routers, where the same test does go red (500, one lookup) once the
+//! layer is removed.
 //!
 //! The gate the review demanded: the body limit holds *before* identity resolution,
 //! for declared and undeclared lengths alike.
