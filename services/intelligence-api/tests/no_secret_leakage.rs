@@ -18,7 +18,7 @@ const MARKER: &str = "SECRET-MARKER-4f1c9a-do-not-echo";
 fn unreachable_state() -> Arc<AppState> {
     let database = Database::connect("host=127.0.0.1 port=1 user=nobody dbname=nobody", 4)
         .expect("pool construction does not connect");
-    Arc::new(AppState { database })
+    Arc::new(AppState::new(database))
 }
 
 async fn body_text(response: axum::response::Response) -> String {
