@@ -41,6 +41,10 @@ pub struct ConsentState {
     pub enabled: bool,
     pub version: i32,
     pub set_by: String,
+    /// SHA-256 of the consent text this agreement is bound to. Absent only for rows written
+    /// before migration 0017.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document_digest: Option<String>,
     pub updated_at: DateTime<Utc>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revoked_at: Option<DateTime<Utc>>,
@@ -55,6 +59,7 @@ impl ConsentState {
             enabled: row.get("enabled"),
             version: row.get("version"),
             set_by: row.get("set_by"),
+            document_digest: row.try_get("document_digest").ok().flatten(),
             updated_at: row.get("updated_at"),
             revoked_at: row.get("revoked_at"),
             expires_at: row.get("expires_at"),

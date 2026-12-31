@@ -371,7 +371,7 @@ impl Database {
         // echoed to the caller
         let row = transaction
             .query_one(
-                "SELECT version, enabled, updated_at FROM tenant_data.set_consent($1,$2,$3,$4,$5,$6)",
+                "SELECT version, enabled, document_digest, updated_at FROM tenant_data.set_consent($1,$2,$3,$4,$5,$6)",
                 &[&tenant_id, &device_id, &category, &enabled, &version, &set_by],
             )
             .await?;
@@ -381,6 +381,7 @@ impl Database {
             enabled: row.get("enabled"),
             version: row.get("version"),
             set_by: set_by.to_string(),
+            document_digest: row.get("document_digest"),
             updated_at: row.get("updated_at"),
             revoked_at: None,
             expires_at: None,

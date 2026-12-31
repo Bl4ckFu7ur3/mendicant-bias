@@ -16,6 +16,35 @@ fn migration_dir() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../migrations")
 }
 
+/// Publish a consent document. Granting a version requires that the text exists: the
+/// agreement is bound to the digest of the wording, not to a number.
+async fn publish(db: &Database, tenant: uuid::Uuid, category: &str, version: i32) {
+    let mut client = db.pool().get().await.expect("connection");
+    let transaction = client.transaction().await.expect("transaction");
+    transaction
+        .execute(
+            "SELECT set_config('app.tenant_id', $1, true)",
+            &[&tenant.to_string()],
+        )
+        .await
+        .expect("context");
+    transaction
+        .execute(
+            "INSERT INTO tenant_data.consent_document (category, version, text_digest, source)
+             VALUES ($1, $2, encode(sha256(convert_to($3, 'UTF8')), 'hex'), $4)
+             ON CONFLICT (category, version) DO NOTHING",
+            &[
+                &category,
+                &version,
+                &format!("published text for {category} v{version}"),
+                &format!("test:{category}:{version}"),
+            ],
+        )
+        .await
+        .expect("publish");
+    transaction.commit().await.expect("commit");
+}
+
 async fn seed_tenant_with_device(db: &Database) -> (Uuid, Uuid) {
     let tenant = Uuid::new_v4();
     let device = Uuid::new_v4();
@@ -65,6 +94,7 @@ async fn granting_consent_writes_history_and_audit() {
     assert_eq!(state.version, 1);
 
     // revoke it
+    publish(&db, tenant, "security_event", 2).await;
     let state = db
         .set_consent(tenant, device, "security_event", false, 2, "admin:test")
         .await
@@ -127,6 +157,7 @@ async fn a_revoked_consent_stops_the_intake() {
         Some(1)
     );
 
+    publish(&db, tenant, "security_event", 2).await;
     db.set_consent(tenant, device, "security_event", false, 2, "admin:test")
         .await
         .expect("revoke");
@@ -240,5 +271,35 @@ async fn a_device_certificate_is_not_an_admin_certificate() {
             .expect("resolve")
             .is_none(),
         "a device certificate must never resolve as an admin"
+    );
+}
+
+/// The rule this migration exists for: a version that is not published cannot be granted.
+/// Without it, "consent version 7" would mean nothing in particular.
+#[tokio::test]
+async fn granting_an_unpublished_version_is_refused() {
+    let Some(db) = connect().await else {
+        return eprintln!("skipped: no database");
+    };
+    db.migrate(&migration_dir()).await.expect("migrate");
+    let (tenant, device) = seed_tenant_with_device(&db).await;
+
+    let result = db
+        .set_consent(tenant, device, "security_event", true, 9_999, "admin:test")
+        .await;
+    assert!(
+        result.is_err(),
+        "a version that names no published text must be refused, got {result:?}"
+    );
+
+    // and version 1, which is published, works
+    let ok = db
+        .set_consent(tenant, device, "security_event", true, 1, "admin:test")
+        .await
+        .expect("version 1 is published");
+    assert_eq!(ok.version, 1);
+    assert!(
+        ok.document_digest.is_some(),
+        "the accepted consent must carry the hash of the text it agreed to"
     );
 }
