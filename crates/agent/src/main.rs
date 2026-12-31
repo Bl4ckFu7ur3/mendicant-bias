@@ -4,12 +4,14 @@ use std::fs;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod cache;
 mod distro;
+mod enroll_http;
 mod enrollment;
 mod enrollment_flow;
 mod http;
@@ -513,9 +515,112 @@ fn run_enroll(args: Vec<String>) -> i32 {
             println!("{}", storage.directory().display());
             0
         }
+        Some("claim") | Some("complete") => {
+            let action = args[0].clone();
+            match parse_enroll_args(&args[1..]) {
+                Ok(options) => run_enroll_flow(&storage, &action, &options),
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    2
+                }
+            }
+        }
         Some(other) => {
             eprintln!("error: unknown enroll subcommand '{other}' (expected: status, init, path)");
             2
+        }
+    }
+}
+
+/// Options for `enroll claim` and `enroll complete`.
+struct EnrollOptions {
+    secret: String,
+    server: String,
+    ca: PathBuf,
+    cert: PathBuf,
+    key: PathBuf,
+}
+
+fn parse_enroll_args(args: &[String]) -> Result<EnrollOptions, String> {
+    let mut secret = None;
+    let mut server = None;
+    let mut ca = None;
+    let mut cert = None;
+    let mut key = None;
+
+    let mut index = 0;
+    while index < args.len() {
+        let flag = args[index].as_str();
+        let value = args
+            .get(index + 1)
+            .ok_or_else(|| format!("{flag} needs a value"))?
+            .clone();
+        match flag {
+            "--secret" => secret = Some(value),
+            "--server" => server = Some(value),
+            "--ca" => ca = Some(PathBuf::from(value)),
+            "--cert" => cert = Some(PathBuf::from(value)),
+            "--key" => key = Some(PathBuf::from(value)),
+            other => return Err(format!("unknown option '{other}'")),
+        }
+        index += 2;
+    }
+
+    Ok(EnrollOptions {
+        secret: secret.ok_or("--secret is required")?,
+        server: server.ok_or("--server is required")?,
+        ca: ca.ok_or("--ca is required")?,
+        cert: cert.ok_or("--cert is required")?,
+        key: key.ok_or("--key is required")?,
+    })
+}
+
+/// Claim or complete, over mTLS. Prints what happened and why it did not.
+fn run_enroll_flow(storage: &enrollment::Storage, action: &str, options: &EnrollOptions) -> i32 {
+    let material = enroll_http::TlsMaterial {
+        ca_pem: options.ca.clone(),
+        cert_pem: options.cert.clone(),
+        key_pem: options.key.clone(),
+    };
+    let api = match enroll_http::HttpEnrollApi::new(&options.server, &material) {
+        Ok(api) => api,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return 1;
+        }
+    };
+
+    let client = enrollment_flow::EnrollmentClient::new(storage, &api, env!("CARGO_PKG_VERSION"));
+
+    let result = if action == "claim" {
+        client.claim(&options.secret)
+    } else {
+        client.complete(&options.secret)
+    };
+
+    match result {
+        Ok(state) => {
+            println!("state: {}", state.state);
+            println!(
+                "may transmit: {}",
+                if state.state.may_transmit() {
+                    "yes"
+                } else {
+                    "no"
+                }
+            );
+            if let Some(device) = state.device_id {
+                println!("device id: {device}");
+            }
+            match client.next_step() {
+                Ok(step) => println!("next: {step}"),
+                Err(error) => eprintln!("warning: {error}"),
+            }
+            0
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            1
         }
     }
 }
