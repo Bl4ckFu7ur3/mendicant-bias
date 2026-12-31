@@ -86,6 +86,13 @@ pub async fn submit_incident(
     // 413 can be shaped as problem+json instead of axum's plain-text default.
     body: Result<Bytes, axum::extract::rejection::BytesRejection>,
 ) -> Response {
+    // Rate limit per device, after the body limit and before any database work: a device
+    // that floods the intake must not turn into a database load problem.
+    let key = format!("intake:{}", identity.device_id);
+    if let crate::ratelimit::Decision::Denied { retry_after } = state.limits.intake.check(&key) {
+        return crate::http::too_many_requests(retry_after);
+    }
+
     let body = match body {
         Ok(body) => body,
         Err(_) => return Problem::payload_too_large(MAX_BODY_BYTES).into_response(),

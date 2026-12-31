@@ -39,6 +39,25 @@ pub struct AppState {
     /// reaches the resolver. A status-code assertion alone cannot show that, because
     /// 413 and "the resolver failed and we answered 500" look different only by luck.
     pub identity_lookups: Arc<std::sync::atomic::AtomicUsize>,
+    /// Per-identity budgets for the reachable endpoints. See `ratelimit` for what this
+    /// does and does not cover.
+    pub limits: crate::ratelimit::Limits,
+}
+
+/// `429` with a `Retry-After` header, as the contract promises for the limited routes.
+pub fn too_many_requests(retry_after: std::time::Duration) -> Response {
+    let seconds = retry_after.as_secs().max(1);
+    let mut problem = Problem::new(
+        "rate-limited",
+        "Too many requests",
+        429,
+    )
+    .with_detail("This caller exceeded its budget for this route. Retry later.")
+    .into_response();
+    if let Ok(value) = axum::http::HeaderValue::from_str(&seconds.to_string()) {
+        problem.headers_mut().insert(axum::http::header::RETRY_AFTER, value);
+    }
+    problem
 }
 
 impl AppState {
@@ -48,6 +67,7 @@ impl AppState {
         Self {
             database,
             identity_lookups: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            limits: crate::ratelimit::Limits::production(),
         }
     }
 
