@@ -27,6 +27,8 @@ liveness endpoint there would be useless to a supervisor.
 | `MB_TLS_CERT` | yes | server certificate (PEM) |
 | `MB_TLS_KEY` | yes | server private key (PEM) |
 | `MB_CA_BUNDLE` | yes | CA bundle that client certificates must chain to |
+| `MB_CRL_PATH` | no | CRL of that CA. When set, a revoked serial is refused **during the handshake**, and the list is reloaded whenever the file changes. A configured list that cannot be read or verified stops the service at startup — a silently dead revocation list is worse than none |
+| `MB_OCSP_URL` | no | **Not implemented.** Setting it stops the service at startup, deliberately: a half-implemented OCSP would look like a revocation check without being one |
 | `MB_BIND` | no | API listener, default `127.0.0.1:8443` |
 | `MB_MANAGEMENT_BIND` | no | management listener, default `127.0.0.1:8082` |
 

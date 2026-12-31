@@ -48,14 +48,34 @@ pub fn load_ca_bundle(path: &str) -> Result<RootCertStore> {
 /// that makes the rest of the service able to treat "connected" as "has a
 /// certificate from the operator's CA".
 pub fn server_config(ca: RootCertStore, cert_path: &str, key_path: &str) -> Result<ServerConfig> {
+    server_config_with_revocation(ca, cert_path, key_path, None)
+}
+
+/// Same as [`server_config`], with an optional revocation checker.
+///
+/// `revocation` is `None` when no CRL is configured; the verifier wrapper is then not used
+/// at all.
+pub fn server_config_with_revocation(
+    ca: RootCertStore,
+    cert_path: &str,
+    key_path: &str,
+    revocation: Option<Arc<crate::revocation::RevocationChecker>>,
+) -> Result<ServerConfig> {
     // An explicit crypto provider rather than the process-global default: choosing
     // `ring` is a decision of this service, and naming it keeps a dependency change
     // from silently swapping the implementation underneath us.
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
 
-    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(ca), provider.clone())
+    let inner = WebPkiClientVerifier::builder_with_provider(Arc::new(ca), provider.clone())
         .build()
         .map_err(|error| Error::Validation(format!("cannot build client verifier: {error}")))?;
+
+    let verifier: Arc<dyn rustls::server::danger::ClientCertVerifier> = match revocation {
+        Some(checker) => Arc::new(CrlCheckingVerifier::new(inner, checker)),
+        // No CRL configured: the plain verifier, so nothing changes for a deployment that
+        // has not published one.
+        None => inner,
+    };
 
     let certs = load_certs(cert_path)?;
     let key = load_key(key_path)?;
@@ -68,6 +88,109 @@ pub fn server_config(ca: RootCertStore, cert_path: &str, key_path: &str) -> Resu
         .map_err(|error| Error::Validation(format!("unsupported server certificate: {error}")))?;
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok(config)
+}
+
+/// A client-certificate verifier that also checks a CRL.
+///
+/// Wraps `WebPkiClientVerifier` instead of replacing it: chain building, validity, key
+/// usage and EKU stay with rustls, which is the part that must not be reimplemented. This
+/// adds exactly one question on top - is this serial number revoked? - and answers it
+/// during the handshake, before a single request byte is read.
+///
+/// Without a CRL the wrapper is not used at all, so the behaviour of a deployment that has
+/// not published one is unchanged.
+#[derive(Debug)]
+pub struct CrlCheckingVerifier {
+    inner: Arc<dyn rustls::server::danger::ClientCertVerifier>,
+    checker: Arc<crate::revocation::RevocationChecker>,
+}
+
+impl CrlCheckingVerifier {
+    pub fn new(
+        inner: Arc<dyn rustls::server::danger::ClientCertVerifier>,
+        checker: Arc<crate::revocation::RevocationChecker>,
+    ) -> Self {
+        Self { inner, checker }
+    }
+}
+
+impl rustls::server::danger::ClientCertVerifier for CrlCheckingVerifier {
+    fn root_hint_subjects(&self) -> &[rustls::DistinguishedName] {
+        self.inner.root_hint_subjects()
+    }
+
+    fn verify_client_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        now: rustls::pki_types::UnixTime,
+    ) -> std::result::Result<rustls::server::danger::ClientCertVerified, rustls::Error> {
+        // rustls decides whether the chain is acceptable at all.
+        let verified = self
+            .inner
+            .verify_client_cert(end_entity, intermediates, now)?;
+
+        // Refresh first: a CRL published a minute ago should apply without a restart.
+        self.checker.refresh(crate::revocation::unix_now());
+
+        use x509_parser::prelude::FromDer;
+        let serial = x509_parser::certificate::X509Certificate::from_der(end_entity.as_ref())
+            .map_err(|_| {
+                rustls::Error::General("client certificate could not be parsed".to_string())
+            })?
+            .1
+            .raw_serial()
+            .to_vec();
+
+        if self.checker.is_revoked(&serial) {
+            return Err(rustls::Error::General(
+                "client certificate is revoked".to_string(),
+            ));
+        }
+        Ok(verified)
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        self.inner.verify_tls12_signature(message, cert, dss)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        self.inner.verify_tls13_signature(message, cert, dss)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.inner.supported_verify_schemes()
+    }
+
+    fn offer_client_auth(&self) -> bool {
+        self.inner.offer_client_auth()
+    }
+
+    fn client_auth_mandatory(&self) -> bool {
+        self.inner.client_auth_mandatory()
+    }
+}
+
+/// The DER of the first certificate in a CA bundle.
+///
+/// The CRL is verified against this issuer: it is the one rustls used to validate the
+/// client chain, so it is the one whose signature the list must carry.
+pub fn first_ca_der(path: &str) -> Result<Vec<u8>> {
+    let certs = load_certs(path)?;
+    let first = certs
+        .first()
+        .ok_or_else(|| Error::Validation("the CA bundle is empty".to_string()))?;
+    Ok(first.as_ref().to_vec())
 }
 
 fn load_certs(path: &str) -> Result<Vec<CertificateDer<'static>>> {
