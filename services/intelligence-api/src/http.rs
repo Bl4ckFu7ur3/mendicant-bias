@@ -241,6 +241,27 @@ async fn require_admin_identity(
     }
 }
 
+/// Refuse an oversized request before anything else runs.
+///
+/// `DefaultBodyLimit` only applies when the body is extracted - by then the identity
+/// middleware has already queried the database. That ordering lets an unauthenticated
+/// caller with a huge `Content-Length` trigger lookups it never pays for. This layer
+/// sits outermost and answers 413 immediately.
+async fn early_body_limit(request: Request, next: Next) -> Response {
+    let declared = request
+        .headers()
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<usize>().ok());
+
+    if let Some(length) = declared {
+        if length > crate::incidents::MAX_BODY_BYTES {
+            return Problem::payload_too_large(crate::incidents::MAX_BODY_BYTES).into_response();
+        }
+    }
+    next.run(request).await
+}
+
 /// Enrollment router.
 ///
 /// These endpoints deliberately accept a certificate that is **not yet registered** -
@@ -304,6 +325,10 @@ pub fn device_router(state: Arc<AppState>) -> Router {
             state.clone(),
             require_device_identity,
         ))
+        // Outermost: in axum the *last* layer added runs first. The size has to be
+        // settled before identity resolution queries the database, otherwise an
+        // unauthenticated caller with a huge Content-Length buys lookups for free.
+        .layer(axum::middleware::from_fn(early_body_limit))
         .with_state(state)
 }
 
