@@ -370,12 +370,25 @@ pub fn public_key_b64(signing: &SigningKey) -> String {
     base64::engine::general_purpose::STANDARD.encode(signing.verifying_key().to_bytes())
 }
 
-/// Sign a challenge. The signature is what proves possession at enrollment.
-#[allow(dead_code)] // used by the flow once the HTTP transport exists
+/// The domain prefix of the signed message.
+///
+/// **Must be byte-identical to the server's `ENROLLMENT_DOMAIN`**, including the separator.
+/// Two implementations that build the signed string independently are exactly how a client
+/// and a server drift apart; the string is therefore part of the wire contract, not an
+/// implementation detail.
+pub const ENROLLMENT_DOMAIN: &str = "mendicant-bias/enrollment/v1";
+
+/// The bytes the device signs, and the server verifies.
+pub fn enrollment_message(challenge: &str) -> String {
+    format!("{ENROLLMENT_DOMAIN}|{challenge}")
+}
+
+/// Sign a challenge. The signature proves possession of the device key.
 pub fn sign_challenge(signing: &SigningKey, challenge: &str) -> String {
     use base64::Engine as _;
     use ed25519_dalek::Signer;
-    base64::engine::general_purpose::STANDARD.encode(signing.sign(challenge.as_bytes()).to_bytes())
+    let message = enrollment_message(challenge);
+    base64::engine::general_purpose::STANDARD.encode(signing.sign(message.as_bytes()).to_bytes())
 }
 
 fn encode_key(signing: &SigningKey) -> String {
@@ -550,8 +563,8 @@ mod tests {
         let sig = ed25519_dalek::Signature::from_bytes(&bytes);
         signing
             .verifying_key()
-            .verify(challenge.as_bytes(), &sig)
-            .expect("the signature must verify");
+            .verify(enrollment_message(challenge).as_bytes(), &sig)
+            .expect("the signature must verify over the domain-bound message");
         let _ = fs::remove_dir_all(storage.directory());
     }
 }

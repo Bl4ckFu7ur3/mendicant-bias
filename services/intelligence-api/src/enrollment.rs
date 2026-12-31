@@ -34,6 +34,26 @@ use crate::http::{AdminIdentity, AppState, ClientFingerprint, Problem};
 /// How long an invitation stays valid.
 pub const INVITATION_TTL_MINUTES: i64 = 15;
 
+/// The domain prefix of the signed message.
+///
+/// A challenge is random hex, so signing it raw is not exploitable *today*. It becomes a
+/// problem the moment the same device key signs something else - an attestation, a signed
+/// report, a revocation request. Without a prefix, an enrollment signature and a signature
+/// over any other string of the same shape are interchangeable, and a signature captured in
+/// one context can be replayed in another.
+///
+/// Binding the purpose into the signed bytes is the standard fix and costs nothing: the
+/// server and the client derive the same message from the same challenge.
+pub const ENROLLMENT_DOMAIN: &str = "mendicant-bias/enrollment/v1";
+
+/// The exact bytes a device signs, and the server verifies.
+///
+/// Kept in one place on purpose: two implementations that build this string independently
+/// are exactly how a client and a server drift apart.
+pub fn enrollment_message(challenge: &str) -> Vec<u8> {
+    format!("{ENROLLMENT_DOMAIN}|{challenge}").into_bytes()
+}
+
 fn b64() -> base64::engine::general_purpose::GeneralPurpose {
     base64::engine::general_purpose::STANDARD
 }
@@ -142,7 +162,7 @@ pub fn verify_challenge_signature(
     };
     let signature = Signature::from_bytes(&bytes);
     public_key
-        .verify_strict(challenge.as_bytes(), &signature)
+        .verify_strict(&enrollment_message(challenge), &signature)
         .is_ok()
 }
 
@@ -339,7 +359,9 @@ mod tests {
         let (signing, public) = keypair();
         let key = parse_public_key(&public).expect("valid key");
         let challenge = "challenge-abc";
-        let signature = b64().encode(signing.sign(challenge.as_bytes()).to_bytes());
+        // signed over the domain-bound message, which is what the service verifies
+        let message = enrollment_message(challenge);
+        let signature = b64().encode(signing.sign(&message).to_bytes());
         assert!(verify_challenge_signature(&key, challenge, &signature));
     }
 
@@ -457,12 +479,34 @@ mod tests {
         let (signing, public) = keypair();
         let key = parse_public_key(&public).expect("a normal key is accepted");
         assert!(!key.is_weak());
-        let signature = b64().encode(signing.sign(b"c").to_bytes());
+        let signature = b64().encode(signing.sign(&enrollment_message("c")).to_bytes());
         assert!(verify_challenge_signature(&key, "c", &signature));
     }
 
     #[test]
     fn the_invitation_lifetime_is_the_documented_value() {
         assert_eq!(INVITATION_TTL_MINUTES, 15);
+    }
+
+    /// The domain prefix must actually bind: a signature over the raw challenge - what the
+    /// previous version accepted - must no longer verify. Without this test the prefix
+    /// could be dropped again and every other test would still pass.
+    #[test]
+    fn a_signature_over_the_raw_challenge_is_no_longer_accepted() {
+        let (signing, public) = keypair();
+        let key = parse_public_key(&public).expect("valid key");
+        let challenge = "challenge-abc";
+
+        let raw = b64().encode(signing.sign(challenge.as_bytes()).to_bytes());
+        assert!(
+            !verify_challenge_signature(&key, challenge, &raw),
+            "a signature without the domain prefix must not verify"
+        );
+
+        let bound = b64().encode(signing.sign(&enrollment_message(challenge)).to_bytes());
+        assert!(
+            verify_challenge_signature(&key, challenge, &bound),
+            "the domain-bound signature must verify"
+        );
     }
 }

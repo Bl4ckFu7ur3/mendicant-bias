@@ -527,9 +527,12 @@ components:
           minLength: 88
           maxLength: 88
           description: >-
-            Base64 Ed25519 signature (64 bytes) over the challenge bytes, produced with the
-            private key matching the public key presented at claim time. Verified strictly:
-            a signature against a weak key never completes an enrollment.
+            Base64 Ed25519 signature (64 bytes) over the domain-bound message
+            `mendicant-bias/enrollment/v1|<challenge>` - the prefix is part of the wire
+            contract, not an implementation detail, so an enrollment signature cannot be
+            reused as a signature over something else. Produced with the private key
+            matching the public key presented at claim time and verified strictly: a
+            signature against a weak key never completes an enrollment.
         client_version: {type: string, minLength: 1, maxLength: 32}
       example:
         secret: "b1946ac92492d2347c6235b4d2611184b1946ac92492d2347c6235b4d2611184"
