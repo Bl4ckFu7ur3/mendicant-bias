@@ -640,6 +640,140 @@ impl Database {
         Ok(records)
     }
 
+    // ---------------------------------------------------------------- enrollment
+
+    /// Create a single-use invitation. Only the hash of the secret is stored.
+    pub async fn create_invitation(
+        &self,
+        tenant_id: Uuid,
+        secret_hash: &str,
+        created_by: &str,
+        label: &str,
+        valid_minutes: i64,
+    ) -> Result<(Uuid, chrono::DateTime<chrono::Utc>)> {
+        let mut client = self.connection().await?;
+        let transaction = client.transaction().await?;
+        set_tenant(&transaction, tenant_id).await?;
+        let row = transaction
+            .query_one(
+                "INSERT INTO tenant_data.device_enrollment
+                    (id, tenant_id, secret_hash, created_by, expires_at)
+                 VALUES (gen_random_uuid(), $1, $2, $3, now() + make_interval(mins => $4))
+                 RETURNING id, expires_at",
+                &[
+                    &tenant_id,
+                    &secret_hash.to_string(),
+                    &format!("{created_by}:{label}"),
+                    &(valid_minutes as i32),
+                ],
+            )
+            .await?;
+        let result = (row.get("id"), row.get("expires_at"));
+        transaction.commit().await?;
+        Ok(result)
+    }
+
+    /// Resolve an invitation secret to (tenant, enrollment) if it is still usable.
+    async fn resolve_invitation(&self, secret_hash: &str) -> Result<Option<(Uuid, Uuid)>> {
+        let client = match self.pool().get().await {
+            Ok(client) => client,
+            // a pool that cannot be reached must not read as "invitation unknown"
+            Err(_) => return Err(Error::Database("pool unavailable".to_string())),
+        };
+        let rows = client
+            .query(
+                "SELECT enrollment_id, tenant_id, expired, used
+                   FROM tenant_data.resolve_enrollment($1)",
+                &[&secret_hash.to_string()],
+            )
+            .await?;
+        let Some(row) = rows.first() else {
+            return Ok(None);
+        };
+        if row.get::<_, bool>("expired") || row.get::<_, bool>("used") {
+            return Ok(None);
+        }
+        Ok(Some((row.get("tenant_id"), row.get("enrollment_id"))))
+    }
+
+    /// Consume one attempt and store the challenge.
+    pub async fn claim_invitation(
+        &self,
+        secret_hash: &str,
+        challenge: &str,
+    ) -> Result<Option<(Uuid, chrono::DateTime<chrono::Utc>)>> {
+        let Some((tenant_id, _)) = self.resolve_invitation(secret_hash).await? else {
+            return Ok(None);
+        };
+
+        let mut client = self.connection().await?;
+        let transaction = client.transaction().await?;
+        set_tenant(&transaction, tenant_id).await?;
+        let claimed = transaction
+            .query_opt(
+                "SELECT enrollment_id, tenant_id FROM tenant_data.claim_enrollment($1, $2, $3, 5)",
+                &[&secret_hash.to_string(), &challenge.to_string(), &tenant_id],
+            )
+            .await?;
+        let Some(row) = claimed else {
+            transaction.commit().await?;
+            return Ok(None);
+        };
+        let enrollment_id: Uuid = row.get("enrollment_id");
+        let expiry = transaction
+            .query_one(
+                "SELECT expires_at FROM tenant_data.device_enrollment WHERE id = $1",
+                &[&enrollment_id],
+            )
+            .await?;
+        let expires_at = expiry.get("expires_at");
+        transaction.commit().await?;
+        Ok(Some((enrollment_id, expires_at)))
+    }
+
+    /// Finalise with the challenge and the verified fingerprint.
+    pub async fn complete_enrollment(
+        &self,
+        secret_hash: &str,
+        challenge: &str,
+        fingerprint: &str,
+        client_version: &str,
+    ) -> Result<Option<crate::enrollment::Enrolled>> {
+        let Some((tenant_id, enrollment_id)) = self.resolve_invitation(secret_hash).await? else {
+            return Ok(None);
+        };
+        let device_id = Uuid::new_v4();
+
+        let mut client = self.connection().await?;
+        let transaction = client.transaction().await?;
+        set_tenant(&transaction, tenant_id).await?;
+        let result = transaction
+            .query_opt(
+                "SELECT * FROM tenant_data.finalize_enrollment_with_challenge($1,$2,$3,$4,$5,$6)",
+                &[
+                    &enrollment_id,
+                    &tenant_id,
+                    &device_id,
+                    &fingerprint.to_string(),
+                    &client_version.to_string(),
+                    &challenge.to_string(),
+                ],
+            )
+            .await?;
+        let Some(row) = result else {
+            transaction.commit().await?;
+            return Ok(None);
+        };
+        let bound: Uuid = row.get("device_id");
+        transaction.commit().await?;
+
+        Ok(Some(crate::enrollment::Enrolled {
+            device_id: bound,
+            tenant_id,
+            status: "active".to_string(),
+        }))
+    }
+
     async fn connection(&self) -> Result<deadpool_postgres::Client> {
         self.pool
             .get()
