@@ -475,14 +475,26 @@ components:
     EnrollmentClaimRequest:
       type: object
       additionalProperties: false
-      required: [invitation_secret, public_jwk]
+      required: [secret, public_key]
       properties:
-        invitation_secret: {type: string, minLength: 32, maxLength: 256, writeOnly: true}
-        public_jwk:
-          type: object
-          description: Public JWK only. Reject private members such as d, p, q, dp, dq, qi, and oth.
-          additionalProperties: true
-        client_nonce: {type: string, minLength: 16, maxLength: 128}
+        secret:
+          type: string
+          minLength: 32
+          maxLength: 256
+          writeOnly: true
+          description: The single-use invitation secret. Stored only as a SHA-256 hash.
+        public_key:
+          type: string
+          minLength: 44
+          maxLength: 44
+          description: >-
+            Base64 Ed25519 public key (32 bytes). The private half never leaves the device.
+            Small-order points are refused, so a key without a private twin cannot be
+            enrolled. The canonical encoding is stored, so two encodings of one key cannot
+            claim two invitations.
+      example:
+        secret: "b1946ac92492d2347c6235b4d2611184b1946ac92492d2347c6235b4d2611184"
+        public_key: "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="
     EnrollmentChallenge:
       type: object
       additionalProperties: false
@@ -494,18 +506,45 @@ components:
     EnrollmentCompleteRequest:
       type: object
       additionalProperties: false
-      required: [enrollment_id, challenge_signature]
+      required: [secret, challenge, signature, client_version]
       properties:
-        enrollment_id: {type: string, format: uuid}
-        challenge_signature: {type: string, minLength: 32, maxLength: 2048}
+        secret:
+          type: string
+          minLength: 32
+          maxLength: 256
+          writeOnly: true
+          description: The same invitation secret used at claim time.
+        challenge:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: >-
+            The challenge exactly as issued. The server compares it against the stored
+            value; a mismatch fails the enrollment instead of being treated as a fresh
+            challenge.
+        signature:
+          type: string
+          minLength: 88
+          maxLength: 88
+          description: >-
+            Base64 Ed25519 signature (64 bytes) over the challenge bytes, produced with the
+            private key matching the public key presented at claim time. Verified strictly:
+            a signature against a weak key never completes an enrollment.
+        client_version: {type: string, minLength: 1, maxLength: 32}
+      example:
+        secret: "b1946ac92492d2347c6235b4d2611184b1946ac92492d2347c6235b4d2611184"
+        challenge: "9f2c1d5e8a7b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5"
+        signature: "5vZ0m9kQ3h1y8pX2sW7cR4tY6uI0oP9aS3dF5gH7jK1lZ2xC4vB6nM8qW0eR2tY4uI6oP8aS0dF1gH3jK5lZ7x"
+        client_version: "0.1.0"
     EnrollmentCompleteResponse:
       type: object
       additionalProperties: false
-      required: [device_id, status, token_issuer]
+      required: [device_id, tenant_id, status]
       properties:
         device_id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
         status: {const: active}
-        token_issuer: {type: string, format: uri}
+
     ConsentUpdateRequest:
       type: object
       additionalProperties: false
