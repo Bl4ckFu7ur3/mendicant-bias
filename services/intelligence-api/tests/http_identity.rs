@@ -16,7 +16,7 @@ use std::sync::Arc;
 fn unreachable_state() -> Arc<AppState> {
     let database = Database::connect("host=127.0.0.1 port=1 user=nobody dbname=nobody", 1)
         .expect("pool construction does not connect");
-    Arc::new(AppState { database })
+    Arc::new(AppState::new(database))
 }
 
 #[tokio::test]

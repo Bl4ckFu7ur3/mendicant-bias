@@ -356,9 +356,7 @@ async fn router_with_device(db: &Database) -> (axum::Router, String) {
         )
         .await
         .expect("fingerprint");
-    let state = Arc::new(AppState {
-        database: db.clone(),
-    });
+    let state = Arc::new(AppState::new(db.clone()));
     let _ = tenant;
     (device_router(state), fingerprint)
 }

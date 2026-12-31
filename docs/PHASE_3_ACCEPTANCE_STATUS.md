@@ -1,10 +1,14 @@
 # Abnahmematrix — Status gegen die Implementierung
 
-**Stand:** 2026-08-06 · **`main`:** `7fa0d95` · **Service-Tests:** 80
+**Stand:** 2026-12-31 · **`main`:** wird beim Merge dieses PRs gesetzt · **Service-Tests:** 93 (Lauf mit Datenbank)
 
 Diese Datei beantwortet pro Invariante aus `PHASE_3_ACCEPTANCE_MATRIX.md` eine einzige
 Frage: **Ist sie erfüllt, und wodurch ist das belegt?** Kein „teilweise" ohne Grund,
 kein Häkchen ohne Test.
+
+**Wichtig zur Testzahl:** Die 93 Tests stammen aus einem Lauf **mit** Datenbank
+(`MB_OWNER_DATABASE_URL`). Ohne diese Variable melden die Integrationstests `skipped`
+und zählen als bestanden — die Zahl wäre dann irreführend.
 
 Legende: **erfüllt** = durch einen benannten Test belegt · **offen** = nicht
 implementiert · **abweichend** = bewusst anders entschieden, mit Begründung.
@@ -29,10 +33,14 @@ implementiert · **abweichend** = bewusst anders entschieden, mit Begründung.
 | C-12 | Öffentlicher Feed nur mit expliziten DTO-Feldern | **offen** | Slice D ist nicht gebaut. `public_feed_has_no_tenant_or_device_columns` prüft nur, dass das Schema keine Tenant-/Device-Spalte hat |
 | C-13 | Cursor-Pagination manipulationsfest | **offen** | Slice D. Die Research-Liste hat eine feste Grenze von 200, keinen Cursor |
 | C-14 | RLS als Nicht-Superuser getestet | **erfüllt** | `tenant_sees_only_its_own_devices`, `unrelated_tenant_context_sees_nothing` (als `mb_probe`), `resolver_privileges_probe.sql` |
-| C-15 | Keine Geheimnisse in Logs | **erfüllt** | `an_invalid_body_is_not_echoed`, `an_oversized_body_is_not_echoed`, `a_database_failure_stays_opaque`, `problem_documents_carry_no_internal_detail`; `scripts/check_secrets.py` mit Selftest in `make check` und CI |
+| C-15a | API-Antworten geben keine Geheimnisse preis | **erfüllt** | `an_invalid_body_is_not_echoed`, `an_oversized_body_is_not_echoed`, `a_database_failure_stays_opaque`, `problem_documents_carry_no_internal_detail` |
+| C-15b | Keine Credential-Muster in **getrackten Arbeitsbaum-Dateien** | **erfüllt, begrenzt** | `scripts/check_secrets.py` mit `--selftest`, in `make check` und CI. Umfang: `git ls-files`, neun Muster, sichtbare Allowlist — **nicht** History, **nicht** untracked, **nicht** Artefakte |
+| C-15c | Git-**History** frei von Geheimnissen | **offen** | nicht implementiert. Optionaler Pre-Release-Task (gitleaks); History-Rewrite nur mit ausdrücklicher Freigabe des Eigentümers |
+| C-15d | Prozess-Logs (stdout/stderr) im Betrieb frei von Geheimnissen | **offen** | nicht implementiert; braucht Deployment- und Log-Harness. **Nicht** durch Antwort-Tests abgedeckt |
 | C-16 | Proxy-Terminierung nur mit Konfiguration | **erfüllt** | `spoofed_identity_headers_do_not_authenticate`; der Dienst terminiert TLS selbst, Proxy-Betrieb ist in `DEPLOYMENT.md` ausgeschlossen |
 
-**Bilanz: 12 erfüllt, 1 abweichend, 2 offen (Slice D).**
+**Bilanz: 12 erfüllt + 1 erfüllt-mit-Grenze (C-15b), 1 abweichend, 4 offen**
+(C-12, C-13 aus Slice D; C-15c History; C-15d Prozess-Logs).
 
 ---
 
