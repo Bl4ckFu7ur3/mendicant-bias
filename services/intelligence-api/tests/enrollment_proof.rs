@@ -58,7 +58,9 @@ impl Device {
     }
 
     fn sign(&self, challenge: &str) -> String {
-        b64().encode(self.signing.sign(challenge.as_bytes()).to_bytes())
+        // the same domain-bound message the service verifies
+        let message = intelligence_api::enrollment::enrollment_message(challenge);
+        b64().encode(self.signing.sign(&message).to_bytes())
     }
 }
 

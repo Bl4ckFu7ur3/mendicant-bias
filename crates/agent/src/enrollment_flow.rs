@@ -385,7 +385,10 @@ mod tests {
         let sig = ed25519_dalek::Signature::from_bytes(&bytes);
         signing
             .verifying_key()
-            .verify(challenge.as_bytes(), &sig)
+            .verify(
+                crate::enrollment::enrollment_message(challenge).as_bytes(),
+                &sig,
+            )
             .expect("the client must sign exactly the challenge it was given");
 
         let _ = std::fs::remove_dir_all(storage.directory());
