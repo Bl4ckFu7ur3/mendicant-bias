@@ -10,6 +10,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod cache;
 mod distro;
+mod enrollment;
+mod enrollment_flow;
 mod http;
 mod kev;
 mod osv;
@@ -450,11 +452,83 @@ fn build_inventory(args: &Args) -> HostInventory {
     }
 }
 
+/// `mendicant-agent enroll status` - what state is this device in, and what next?
+///
+/// Deliberately read-only: it never creates a key, never claims and never signs. An
+/// operator can always ask where a device stands without the risk of changing it.
+fn run_enroll(args: Vec<String>) -> i32 {
+    let storage = enrollment::Storage::default_location();
+
+    match args.first().map(String::as_str) {
+        Some("status") | None => {
+            let state = match storage.load_state() {
+                Ok(state) => state,
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    return 1;
+                }
+            };
+            let has_key = storage.has_identity();
+            println!("state:      {}", state.state);
+            println!("identity:   {}", if has_key { "present" } else { "absent" });
+            println!(
+                "may transmit: {}",
+                if state.state.may_transmit() {
+                    "yes"
+                } else {
+                    "no"
+                }
+            );
+            if let Some(device) = &state.device_id {
+                println!("device id:  {device}");
+            }
+            if let Some(tenant) = &state.tenant_id {
+                println!("tenant id:  {tenant}");
+            }
+            if let Some(version) = state.consent_version {
+                println!("consent:    version {version}");
+            }
+            println!("directory:  {}", storage.directory().display());
+            0
+        }
+        Some("init") => {
+            // Creates the identity once. A second run must fail, not replace.
+            match storage.create_identity() {
+                Ok(signing) => {
+                    println!("identity created in {}", storage.directory().display());
+                    println!("public key: {}", enrollment::public_key_b64(&signing));
+                    0
+                }
+                Err(enrollment::EnrollmentError::AlreadyEnrolled) => {
+                    eprintln!("refused: an identity already exists - it will not be replaced");
+                    1
+                }
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    1
+                }
+            }
+        }
+        Some("path") => {
+            println!("{}", storage.directory().display());
+            0
+        }
+        Some(other) => {
+            eprintln!("error: unknown enroll subcommand '{other}' (expected: status, init, path)");
+            2
+        }
+    }
+}
+
 fn main() {
     let mut raw: Vec<String> = env::args().skip(1).collect();
     if raw.first().map(String::as_str) == Some("vuln-check") {
         raw.remove(0);
         std::process::exit(run_vuln_check(raw));
+    }
+    if raw.first().map(String::as_str) == Some("enroll") {
+        raw.remove(0);
+        std::process::exit(run_enroll(raw));
     }
 
     match parse_args_from(raw) {
