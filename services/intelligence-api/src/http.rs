@@ -152,6 +152,11 @@ impl AdminIdentity {
     pub fn may_work_cases(&self) -> bool {
         matches!(self.role.as_str(), "analyst" | "curator")
     }
+
+    /// Only an operator who administers consent may also admit new devices.
+    pub fn may_enroll(&self) -> bool {
+        matches!(self.role.as_str(), "consent_admin" | "curator")
+    }
 }
 
 /// Admin router: operator endpoints, resolved through the admin certificate table.
@@ -160,6 +165,10 @@ pub fn admin_router(state: Arc<AppState>) -> Router {
         .route(
             "/v1/admin/devices/{device_id}/consents/{category}",
             axum::routing::put(crate::consent::set_device_consent),
+        )
+        .route(
+            "/v1/device-enrollments",
+            axum::routing::post(crate::enrollment::create_invitation),
         )
         // research: same operator identity, narrower permissions inside the handlers
         .route(
@@ -226,6 +235,37 @@ async fn require_admin_identity(
             .into_response(),
         Err(error) => Problem::from(error).into_response(),
     }
+}
+
+/// Enrollment router.
+///
+/// These endpoints deliberately accept a certificate that is **not yet registered** -
+/// that is the entire point of enrolling. The only thing checked is that a verified
+/// certificate is present; the fingerprint is then used as the identity being bound.
+///
+/// This is the one place where an unknown certificate may act. It can do exactly
+/// three things: claim an invitation, complete one, and nothing else. No `/v1/*`
+/// endpoint is reachable from here.
+pub fn enrollment_router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route(
+            "/v1/device-enrollments/claim",
+            axum::routing::post(crate::enrollment::claim),
+        )
+        .route(
+            "/v1/device-enrollments/complete",
+            axum::routing::post(crate::enrollment::complete),
+        )
+        .layer(axum::middleware::from_fn(require_certificate_only))
+        .with_state(state)
+}
+
+/// Middleware: require a verified certificate fingerprint, resolve nothing.
+async fn require_certificate_only(request: Request, next: Next) -> Response {
+    if request.extensions().get::<ClientFingerprint>().is_none() {
+        return Problem::missing_certificate().into_response();
+    }
+    next.run(request).await
 }
 
 /// Router for the unauthenticated surface (liveness only).
