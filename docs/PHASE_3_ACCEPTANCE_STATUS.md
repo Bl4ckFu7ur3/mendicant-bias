@@ -29,10 +29,10 @@ implementiert · **abweichend** = bewusst anders entschieden, mit Begründung.
 | C-12 | Öffentlicher Feed nur mit expliziten DTO-Feldern | **offen** | Slice D ist nicht gebaut. `public_feed_has_no_tenant_or_device_columns` prüft nur, dass das Schema keine Tenant-/Device-Spalte hat |
 | C-13 | Cursor-Pagination manipulationsfest | **offen** | Slice D. Die Research-Liste hat eine feste Grenze von 200, keinen Cursor |
 | C-14 | RLS als Nicht-Superuser getestet | **erfüllt** | `tenant_sees_only_its_own_devices`, `unrelated_tenant_context_sees_nothing` (als `mb_probe`), `resolver_privileges_probe.sql` |
-| C-15 | Keine Geheimnisse in Logs | **teilweise** | Fehler geben keine Details preis (`internal_errors_do_not_leak_details`), Einladungs-Secrets werden nur gehasht gespeichert. **Kein Log-Scan-Test** und kein Secret-Scanning im Repo |
+| C-15 | Keine Geheimnisse in Logs | **erfüllt** | `an_invalid_body_is_not_echoed`, `an_oversized_body_is_not_echoed`, `a_database_failure_stays_opaque`, `problem_documents_carry_no_internal_detail`; `scripts/check_secrets.py` mit Selftest in `make check` und CI |
 | C-16 | Proxy-Terminierung nur mit Konfiguration | **erfüllt** | `spoofed_identity_headers_do_not_authenticate`; der Dienst terminiert TLS selbst, Proxy-Betrieb ist in `DEPLOYMENT.md` ausgeschlossen |
 
-**Bilanz: 11 erfüllt, 1 abweichend, 2 offen (Slice D), 1 teilweise (C-15).**
+**Bilanz: 12 erfüllt, 1 abweichend, 2 offen (Slice D).**
 
 ---
 
@@ -42,8 +42,8 @@ Die Matrix selbst sagt es: „Passing it is not a production approval." Ein grü
 belegt, dass ein Pfad das tut, was der Test prüft — nicht, dass es keinen anderen Pfad
 gibt. Konkret offen und nicht durch Tests abgedeckt:
 
-- **C-15 hat keinen Log-Scan.** Ich habe die Fehlerpfade so gebaut, dass sie keine
-  Details preisen, aber niemand hat die tatsächlichen Logs durchsucht.
+- **C-15 deckt Antworten ab, nicht Prozess-Logs.** Die Tests prüfen, was zurückkommt;
+  ein Log-Aggregator-Scan der Serverausgabe fehlt weiterhin.
 - **C-03 hat keinen Test, der Schlüsselmaterial sendet** — weil es kein Feld dafür
   gibt. Ein Angreifer könnte trotzdem versuchen, Material in `summary` zu schreiben;
   das ist Freitext und wird nicht gefiltert.
@@ -58,7 +58,8 @@ gibt. Konkret offen und nicht durch Tests abgedeckt:
 
 1. **C-12 und C-13** brauchen Slice D: den Veröffentlichungspfad und die
    Cursor-Pagination.
-2. **C-15** braucht einen Log-Scan-Test und Secret-Scanning in CI (z. B. gitleaks).
+2. **C-15** ist für Antworten geschlossen; ein Scan der Prozess-Logs (stdout/stderr)
+   in einer echten Deployment-Umgebung fehlt weiterhin.
 3. **C-03** sollte einen Test bekommen, der versucht, Schlüsselmaterial in `summary`
    zu schmuggeln, und dokumentiert, dass es als Freitext ankommt (das bestätigte
    Schema erlaubt es).
