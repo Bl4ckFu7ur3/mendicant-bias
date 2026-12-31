@@ -25,6 +25,7 @@ pub mod http;
 pub mod identity;
 pub mod incidents;
 pub mod model;
+pub mod ratelimit;
 pub mod research;
 pub mod tls;
 pub mod workflow;

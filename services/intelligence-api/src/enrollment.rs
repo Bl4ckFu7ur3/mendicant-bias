@@ -195,10 +195,18 @@ pub async fn claim(
     // The fingerprint is not used here on purpose: the claim proves that the caller holds
     // a CA-valid certificate and knows the secret. The binding happens at completion, so
     // an abandoned claim leaves no device behind.
-    axum::Extension(_fingerprint): axum::Extension<ClientFingerprint>,
+    axum::Extension(fingerprint): axum::Extension<ClientFingerprint>,
     Json(request): Json<ClaimRequest>,
 ) -> Response {
-    // A malformed key is refused before the invitation is touched: five attempts are
+    // Rate limit before touching the invitation: an unthrottled claim path is an
+    // availability problem, and checking first also means a flood does not consume the
+    // attempt budget of an invitation being brute-forced.
+    let key = format!("claim:{}", fingerprint.0);
+    if let crate::ratelimit::Decision::Denied { retry_after } = state.limits.claim.check(&key) {
+        return crate::http::too_many_requests(retry_after);
+    }
+
+    // A wrong-format key is refused before the invitation is touched: five attempts are
     // scarce and a typo must not consume one.
     let public_key = match parse_public_key(&request.public_key) {
         Some(key) => key,
@@ -238,6 +246,11 @@ pub async fn complete(
     axum::Extension(fingerprint): axum::Extension<ClientFingerprint>,
     Json(request): Json<CompleteRequest>,
 ) -> Response {
+    let key = format!("complete:{}", fingerprint.0);
+    if let crate::ratelimit::Decision::Denied { retry_after } = state.limits.complete.check(&key) {
+        return crate::http::too_many_requests(retry_after);
+    }
+
     let version = request.client_version.trim();
     if version.is_empty() || version.chars().count() > 32 {
         return Problem::bad_request("client_version must be between 1 and 32 characters")
