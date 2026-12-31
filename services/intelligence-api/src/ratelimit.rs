@@ -78,6 +78,13 @@ impl RateLimiter {
         Self::new(30, 1.0)
     }
 
+    /// A limiter for the public feed: anonymous, so the tightest budget of the three.
+    /// Reading a page of published records is cheap, and nobody legitimately needs more
+    /// than a handful of pages per second.
+    pub fn feed() -> Self {
+        Self::new(60, 2.0)
+    }
+
     /// Consume one token for `key`, or say how long to wait.
     pub fn check(&self, key: &str) -> Decision {
         self.check_at(key, Instant::now())
@@ -135,6 +142,8 @@ pub struct Limits {
     pub claim: std::sync::Arc<RateLimiter>,
     pub complete: std::sync::Arc<RateLimiter>,
     pub intake: std::sync::Arc<RateLimiter>,
+    /// Only used by the public listener, which is off by default.
+    pub feed: std::sync::Arc<RateLimiter>,
 }
 
 impl Limits {
@@ -143,6 +152,7 @@ impl Limits {
             claim: std::sync::Arc::new(RateLimiter::claim()),
             complete: std::sync::Arc::new(RateLimiter::complete()),
             intake: std::sync::Arc::new(RateLimiter::intake()),
+            feed: std::sync::Arc::new(RateLimiter::feed()),
         }
     }
 }

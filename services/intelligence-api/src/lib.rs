@@ -26,6 +26,7 @@ pub mod identity;
 pub mod incidents;
 pub mod intelligence;
 pub mod model;
+pub mod public;
 pub mod ratelimit;
 pub mod research;
 pub mod revocation;

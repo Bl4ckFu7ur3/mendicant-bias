@@ -27,6 +27,7 @@ use intelligence_api::http::{
     ClientFingerprint,
 };
 use intelligence_api::identity::fingerprint_of_der;
+use intelligence_api::public;
 use intelligence_api::tls;
 use std::sync::Arc;
 use std::time::Duration;
@@ -102,8 +103,62 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         revocation,
     )?));
 
+    // ------------------------------------------------------------ public listener
+    // Off by default. Without MB_FEED_BIND there is no port and no surface.
+    let feed_bind = std::env::var("MB_FEED_BIND").ok();
+    let feed_acceptor = match &feed_bind {
+        Some(bind) => {
+            let allow_wildcard = std::env::var("MB_FEED_ALLOW_WILDCARD")
+                .map(|value| value == "1" || value == "true")
+                .unwrap_or(false);
+            let address = public::check_bind(bind, allow_wildcard)?;
+            if allow_wildcard && address.ip().is_unspecified() {
+                eprintln!(
+                    "warning: the public feed listens on {address} - reachable from every \
+                     interface and requiring no client certificate"
+                );
+            }
+            Some((
+                address,
+                tokio_rustls::TlsAcceptor::from(Arc::new(tls::public_server_config(&cert, &key)?)),
+            ))
+        }
+        None => None,
+    };
+
     let database = Database::connect(&database_url, 8)?;
     let state = Arc::new(AppState::new(database));
+
+    // ------------------------------------------------------------ public loop
+    if let Some((address, public_acceptor)) = feed_acceptor {
+        let feed_app = intelligence_api::public::public_router(state.clone());
+        let listener = TcpListener::bind(address).await?;
+        eprintln!("public feed on https://{address} (no client certificate)");
+        tokio::spawn(async move {
+            loop {
+                let Ok((stream, peer)) = listener.accept().await else {
+                    continue;
+                };
+                let acceptor = public_acceptor.clone();
+                let app = feed_app.clone();
+                tokio::spawn(async move {
+                    let Ok(tls_stream) = acceptor.accept(stream).await else {
+                        // An anonymous handshake failing is normal traffic, not an event.
+                        return;
+                    };
+                    let io = hyper_util::rt::TokioIo::new(tls_stream);
+                    let service = hyper_util::service::TowerToHyperService::new(
+                        app.layer(axum::Extension(public::PeerAddress(peer.ip().to_string()))),
+                    );
+                    let _ = hyper_util::server::conn::auto::Builder::new(
+                        hyper_util::rt::TokioExecutor::new(),
+                    )
+                    .serve_connection(io, service)
+                    .await;
+                });
+            }
+        });
+    }
 
     // ------------------------------------------------------------ management
     let management_app = health_router(state.clone());

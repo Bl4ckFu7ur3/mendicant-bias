@@ -193,6 +193,27 @@ pub fn first_ca_der(path: &str) -> Result<Vec<u8>> {
     Ok(first.as_ref().to_vec())
 }
 
+/// TLS for the public listener: server certificate, **no client authentication**.
+///
+/// This is the only place in the service where a handshake completes without a client
+/// certificate. It is used exclusively for the read-only feed, on its own port, with its own
+/// router - see `public.rs` for why that separation matters.
+pub fn public_server_config(cert_path: &str, key_path: &str) -> Result<ServerConfig> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let certs = load_certs(cert_path)?;
+    let key = load_key(key_path)?;
+
+    let mut config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|error| Error::Validation(format!("tls versions unavailable: {error}")))?
+        // Explicitly no client auth: the feed is public by design.
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .map_err(|error| Error::Validation(format!("unsupported server certificate: {error}")))?;
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(config)
+}
+
 fn load_certs(path: &str) -> Result<Vec<CertificateDer<'static>>> {
     let file = std::fs::File::open(path)
         .map_err(|error| Error::Validation(format!("cannot open certificate: {error}")))?;

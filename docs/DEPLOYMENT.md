@@ -29,6 +29,8 @@ liveness endpoint there would be useless to a supervisor.
 | `MB_CA_BUNDLE` | yes | CA bundle that client certificates must chain to |
 | `MB_CRL_PATH` | no | CRL of that CA. When set, a revoked serial is refused **during the handshake**, and the list is reloaded whenever the file changes. A configured list that cannot be read or verified stops the service at startup — a silently dead revocation list is worse than none |
 | `MB_OCSP_URL` | no | **Not implemented.** Setting it stops the service at startup, deliberately: a half-implemented OCSP would look like a revocation check without being one |
+| `MB_FEED_BIND` | no | Address of the **public** listener for the read-only intelligence feed, e.g. `0.0.0.0:8444`. Off by default: without it there is no port and no surface. This listener uses TLS with the server certificate but **no client authentication**, and mounts only the two feed routes plus `/healthz`. Binding a wildcard address requires `MB_FEED_ALLOW_WILDCARD=1` |
+| `MB_FEED_ALLOW_WILDCARD` | no | Set to `1` to acknowledge that `MB_FEED_BIND` listens on every interface without client authentication |
 | `MB_BIND` | no | API listener, default `127.0.0.1:8443` |
 | `MB_MANAGEMENT_BIND` | no | management listener, default `127.0.0.1:8082` |
 
