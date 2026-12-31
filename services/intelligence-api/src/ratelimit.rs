@@ -28,7 +28,9 @@ use std::time::{Duration, Instant};
 pub enum Decision {
     Allowed,
     /// The caller has to wait this long before the budget refills enough.
-    Denied { retry_after: Duration },
+    Denied {
+        retry_after: Duration,
+    },
 }
 
 #[derive(Debug)]
@@ -108,7 +110,9 @@ impl RateLimiter {
             last_refill: now,
         });
 
-        let elapsed = now.saturating_duration_since(bucket.last_refill).as_secs_f64();
+        let elapsed = now
+            .saturating_duration_since(bucket.last_refill)
+            .as_secs_f64();
         bucket.tokens = (bucket.tokens + elapsed * refill).min(capacity);
         bucket.last_refill = now;
 
@@ -218,7 +222,10 @@ mod tests {
         let limiter = RateLimiter::new(1, 1.0);
         let now = Instant::now();
         for index in 0..limiter.max_keys {
-            assert_eq!(limiter.check_at(&format!("k{index}"), now), Decision::Allowed);
+            assert_eq!(
+                limiter.check_at(&format!("k{index}"), now),
+                Decision::Allowed
+            );
         }
         // the table is full; a new caller is refused instead of evicting an old entry
         assert!(matches!(

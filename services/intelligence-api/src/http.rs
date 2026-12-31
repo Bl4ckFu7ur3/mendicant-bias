@@ -47,15 +47,13 @@ pub struct AppState {
 /// `429` with a `Retry-After` header, as the contract promises for the limited routes.
 pub fn too_many_requests(retry_after: std::time::Duration) -> Response {
     let seconds = retry_after.as_secs().max(1);
-    let mut problem = Problem::new(
-        "rate-limited",
-        "Too many requests",
-        429,
-    )
-    .with_detail("This caller exceeded its budget for this route. Retry later.")
-    .into_response();
+    let mut problem = Problem::new("rate-limited", "Too many requests", 429)
+        .with_detail("This caller exceeded its budget for this route. Retry later.")
+        .into_response();
     if let Ok(value) = axum::http::HeaderValue::from_str(&seconds.to_string()) {
-        problem.headers_mut().insert(axum::http::header::RETRY_AFTER, value);
+        problem
+            .headers_mut()
+            .insert(axum::http::header::RETRY_AFTER, value);
     }
     problem
 }
