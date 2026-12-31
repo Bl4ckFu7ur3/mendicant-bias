@@ -18,6 +18,7 @@
 
 pub mod consent;
 pub mod db;
+pub mod devices;
 pub mod enrollment;
 pub mod error;
 pub mod http;
