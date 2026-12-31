@@ -200,6 +200,23 @@ impl AdminIdentity {
     }
 }
 
+/// Public read-only feed (slice D). No identity middleware: reading published intelligence
+/// is not an action that needs a device. The transport still requires a client certificate
+/// because the listener does - opening it to anonymous callers is a deployment decision,
+/// not something this router does by itself.
+pub fn feed_router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route(
+            "/v1/intelligence/records",
+            axum::routing::get(crate::intelligence::list),
+        )
+        .route(
+            "/v1/intelligence/records/{record_id}",
+            axum::routing::get(crate::intelligence::get),
+        )
+        .with_state(state)
+}
+
 /// Admin router: operator endpoints, resolved through the admin certificate table.
 pub fn admin_router(state: Arc<AppState>) -> Router {
     Router::new()
