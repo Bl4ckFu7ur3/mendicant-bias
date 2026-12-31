@@ -300,25 +300,57 @@ paths:
     get:
       tags: [intelligence]
       summary: List approved public intelligence records
-      description: Returns only explicitly published public DTOs. No tenant, device, private incident, or internal evidence fields.
-      security:
-        - DeviceDPoP: []
-          DPoPProof: []
+      description: >-
+        Returns only records with review_state = approved. There is deliberately no
+        parameter to ask for drafts, records in review or revoked entries: the feed is
+        public, and a filter would let a caller enumerate what is not published.
+      # No authentication. The feed is served by its own listener (MB_FEED_BIND) with no
+      # client certificate; the same routes on the mutual-TLS listener require one.
+      security: []
       parameters:
-        - {$ref: '#/components/parameters/Cursor'}
-        - {$ref: '#/components/parameters/PageSize'}
-        - name: status
+        - name: cursor
           in: query
           required: false
-          schema: {type: string, enum: [approved, superseded, revoked], default: approved}
+          description: >-
+            The `next_cursor` value from a previous response. A malformed cursor is a
+            client error (400), not a silent restart from the beginning - that would hide
+            records without saying so.
+          schema: {type: string, pattern: '^[0-9]+$'}
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 100, default: 25}
       responses:
         '200':
-          description: Cursor-paginated public intelligence records.
+          description: One page of published records, oldest first.
           content:
             application/json:
               schema:
-                $ref: '../../schemas/common/pagination-page.schema.json'
-        '401': {$ref: '#/components/responses/Unauthorized'}
+                $ref: '#/components/schemas/IntelligencePage'
+        '400': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        'default': {$ref: '#/components/responses/Problem'}
+  /v1/intelligence/records/{record_id}:
+    get:
+      tags: [intelligence]
+      summary: Read one approved public intelligence record
+      description: >-
+        A record that is not approved is answered with 404, exactly like an unknown id: the
+        feed does not confirm the existence of drafts to anonymous callers.
+      security: []
+      parameters:
+        - name: record_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: The published record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntelligenceRecord'
+        '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/RateLimited'}
         'default': {$ref: '#/components/responses/Problem'}
   /v1/intelligence/records/{record_id}:
@@ -548,6 +580,33 @@ components:
         tenant_id: {type: string, format: uuid}
         status: {const: active}
 
+    IntelligencePage:
+      type: object
+      additionalProperties: false
+      required: [records]
+      properties:
+        records:
+          type: array
+          items: {$ref: '#/components/schemas/IntelligenceRecord'}
+        next_cursor:
+          type: string
+          description: >-
+            Present when there are more records. Pass it back as `cursor`. Absent on the
+            last page.
+    IntelligenceRecord:
+      type: object
+      additionalProperties: false
+      # No tenant_id, no device_id, no payload: this object is public.
+      required: [id, kind, product, version_scope, confidence, valid_from, published_at]
+      properties:
+        id: {type: string, format: uuid}
+        kind: {type: string}
+        product: {type: string}
+        version_scope: {type: string}
+        confidence: {type: number, format: float, minimum: 0, maximum: 1}
+        valid_from: {type: string, format: date-time}
+        valid_until: {type: string, format: date-time}
+        published_at: {type: string, format: date-time}
     ConsentUpdateRequest:
       type: object
       additionalProperties: false
