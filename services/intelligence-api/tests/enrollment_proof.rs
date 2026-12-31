@@ -307,7 +307,7 @@ async fn a_key_bound_by_another_tenant_is_refused_cleanly() {
     let first_tenant = seed_tenant(&owner_db).await;
     let second_tenant = seed_tenant(&owner_db).await;
 
-    let enroll = |tenant: Uuid, secret: String, key: String| {
+    let enroll = |secret: String, key: String| {
         let api = api_db.clone();
         async move {
             let secret_hash = hash(&secret);
@@ -321,12 +321,12 @@ async fn a_key_bound_by_another_tenant_is_refused_cleanly() {
 
     // first tenant binds the key
     let secret_a = invite(&api_db, first_tenant).await;
-    let first = enroll(first_tenant, secret_a, device.public_b64.clone()).await;
+    let first = enroll(secret_a, device.public_b64.clone()).await;
     assert!(first.is_some(), "the first tenant must be able to enroll");
 
     // the second tenant presents the very same key
     let secret_b = invite(&api_db, second_tenant).await;
-    let second = enroll(second_tenant, secret_b, device.public_b64.clone()).await;
+    let second = enroll(secret_b, device.public_b64.clone()).await;
     assert!(
         second.is_none(),
         "a key already bound elsewhere must be refused, not raise a database error"
