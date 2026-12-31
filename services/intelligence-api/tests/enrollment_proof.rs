@@ -288,3 +288,47 @@ async fn an_expired_invitation_cannot_be_claimed() {
         "an expired invitation must not be claimable"
     );
 }
+
+/// A public key bound by one tenant cannot be enrolled by another - and the second tenant
+/// gets a plain refusal, not a 500 that would reveal the key exists somewhere.
+///
+/// This is the test that was missing in M2: the unique index on `device.public_key` is
+/// global while the pre-check in the database function runs under RLS, so the cross-tenant
+/// case fell through to a `unique_violation`. Migration 0016 turns that into the same
+/// silent refusal as every other failed condition.
+#[tokio::test]
+async fn a_key_bound_by_another_tenant_is_refused_cleanly() {
+    let (Some(api_db), Some(owner_db)) = (connect().await, owner().await) else {
+        return eprintln!("skipped: database not configured");
+    };
+    api_db.migrate(&migration_dir()).await.ok();
+
+    let device = Device::new();
+    let first_tenant = seed_tenant(&owner_db).await;
+    let second_tenant = seed_tenant(&owner_db).await;
+
+    let enroll = |tenant: Uuid, secret: String, key: String| {
+        let api = api_db.clone();
+        async move {
+            let secret_hash = hash(&secret);
+            api.claim_invitation(&secret_hash, "c", &key).await.ok()?;
+            api.complete_enrollment(&secret_hash, "c", &fingerprint(), "0.1.0")
+                .await
+                .ok()
+                .flatten()
+        }
+    };
+
+    // first tenant binds the key
+    let secret_a = invite(&api_db, first_tenant).await;
+    let first = enroll(first_tenant, secret_a, device.public_b64.clone()).await;
+    assert!(first.is_some(), "the first tenant must be able to enroll");
+
+    // the second tenant presents the very same key
+    let secret_b = invite(&api_db, second_tenant).await;
+    let second = enroll(second_tenant, secret_b, device.public_b64.clone()).await;
+    assert!(
+        second.is_none(),
+        "a key already bound elsewhere must be refused, not raise a database error"
+    );
+}
