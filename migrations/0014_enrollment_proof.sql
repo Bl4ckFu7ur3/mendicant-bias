@@ -157,6 +157,11 @@ REVOKE ALL ON FUNCTION tenant_data.claim_enrollment(text, text, uuid, integer, t
 GRANT EXECUTE ON FUNCTION tenant_data.claim_enrollment(text, text, uuid, integer, text)
     TO mb_incident_write;
 
+-- The four-argument variant must go: with `p_public_key DEFAULT NULL` present, a
+-- four-argument call becomes ambiguous ("function is not unique"), and the SQL probes
+-- call it that way. Dropping it leaves exactly one entry point.
+DROP FUNCTION IF EXISTS tenant_data.claim_enrollment(text, text, uuid, integer);
+
 -- ---------------------------------------------------------------- assertions
 DO $$
 DECLARE
