@@ -35,19 +35,25 @@ kein unabhängiges Review, keine Produktionsfreigabe.
 
 ---
 
-## 3. Die neun Endpunkte
+## 3. Die elf API-Endpunkte (plus Health auf Loopback)
 
-| Endpunkt | Identität |
-|---|---|
-| `GET /healthz` | keine — nur Loopback `127.0.0.1:8082` |
-| `GET /v1/devices/me` | Geräte-Zertifikat |
-| `GET /v1/incidents` (POST) | Geräte-Zertifikat |
-| `GET /v1/devices/me/consents` | Geräte-Zertifikat |
-| `PUT /v1/admin/devices/{id}/consents/{cat}` | Betreiber-Zertifikat |
-| `POST /v1/device-enrollments` | Betreiber-Zertifikat |
-| `POST /v1/device-enrollments/claim` | CA-valides Zertifikat (noch nicht registriert) |
-| `POST /v1/device-enrollments/complete` | CA-valides Zertifikat (noch nicht registriert) |
-| `GET|POST /v1/research/cases…` | Betreiber-Zertifikat |
+| Endpunkt | Methode | Identität |
+|---|---|---|
+| `/healthz` | GET | keine — nur Loopback `127.0.0.1:8082` |
+| `/v1/devices/me` | GET | Geräte-Zertifikat |
+| `/v1/devices/me/consents` | GET | Geräte-Zertifikat |
+| `/v1/incidents` | POST | Geräte-Zertifikat |
+| `/v1/admin/devices/{device_id}/consents/{category}` | PUT | Betreiber-Zertifikat |
+| `/v1/device-enrollments` | POST | Betreiber-Zertifikat |
+| `/v1/device-enrollments/claim` | POST | CA-valides Zertifikat (noch nicht registriert) |
+| `/v1/device-enrollments/complete` | POST | CA-valides Zertifikat (noch nicht registriert) |
+| `/v1/research/cases` | GET | Betreiber-Zertifikat |
+| `/v1/research/cases/{case_id}` | GET | Betreiber-Zertifikat |
+| `/v1/research/cases/{case_id}/transitions` | POST | Betreiber-Zertifikat |
+| `/v1/research/cases/{case_id}/approvals` | POST | Betreiber-Zertifikat |
+
+Gezählt aus dem Code (`http.rs`), nicht aus dem Vertrag: **11 Routen unter `/v1`,
+eine unter `/healthz`**.
 
 ### Der Enrollment-Ablauf im Detail
 
