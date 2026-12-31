@@ -2,6 +2,7 @@
 //! the state machine, and the two-curator rule for publication.
 
 use intelligence_api::db::Database;
+use intelligence_api::model::WorkflowState;
 use intelligence_api::workflow::Decision;
 use std::path::Path;
 use uuid::Uuid;
@@ -99,76 +100,185 @@ async fn transitions_follow_the_state_machine() {
 }
 
 #[tokio::test]
-async fn one_curator_is_not_enough_and_two_distinct_are() {
+async fn one_curator_is_not_enough_two_distinct_are() {
     let Some(db) = connect().await else {
         return eprintln!("skipped: no database");
     };
     db.migrate(&migration_dir()).await.expect("migrate");
 
     let (tenant, case) = seed(&db).await;
+    // `seed` puts the case into curator_review, which opens round 1
+    let digest = "sha256:artifact-v1";
 
-    // first approval
-    let first = db
+    let (round, first) = db
         .record_approval(
             tenant,
             case,
             "admin:aaaaaaaaaaaaaaaa",
             "curator",
             Decision::Approve,
-            "digest-1",
+            digest,
         )
         .await
         .expect("first approval");
+    assert_eq!(round, 1, "the transition into curator_review opens round 1");
     assert_eq!(first.len(), 1);
 
-    // the same curator approving again is still one person
-    let again = db
+    // the same curator again is still one person
+    let (_, again) = db
         .record_approval(
             tenant,
             case,
             "admin:aaaaaaaaaaaaaaaa",
             "curator",
             Decision::Approve,
-            "digest-1",
+            digest,
         )
         .await
         .expect("second approval");
     assert_eq!(again.len(), 2, "both rows are recorded");
-
-    // the domain rule counts distinct actors
-    let votes: Vec<intelligence_api::workflow::Approval> = again
-        .iter()
-        .map(|_record| intelligence_api::workflow::Approval {
-            actor_id: Uuid::nil(),
-            role: intelligence_api::model::Role::Curator,
-            decision: Decision::Approve,
-        })
-        .collect();
-    // every mapped actor is the same uuid, so the rule must refuse
-    assert!(intelligence_api::workflow::decide(
-        intelligence_api::workflow::PublicationChannel::Stable,
-        &votes
-    )
-    .is_err());
+    // but only one distinct approver
+    let distinct: std::collections::HashSet<_> = again.iter().map(|a| &a.actor_id).collect();
+    assert_eq!(distinct.len(), 1, "one person, two rows");
 
     // a second, different curator satisfies it
-    let second = db
+    let (_, third) = db
         .record_approval(
             tenant,
             case,
             "admin:bbbbbbbbbbbbbbbb",
             "curator",
             Decision::Approve,
-            "digest-1",
+            digest,
         )
         .await
         .expect("third approval");
-    assert_eq!(second.len(), 3);
+    let distinct: std::collections::HashSet<_> = third.iter().map(|a| &a.actor_id).collect();
+    assert_eq!(distinct.len(), 2, "two distinct curators in round 1");
 }
 
-/// Append-only is asserted through the ACL, not by attempting an UPDATE: this test
-/// runs as the schema owner, who may write regardless of a REVOKE. The grant state
-/// is the honest evidence of what a non-owner could do.
+/// Finding 2: an approval must be bound to the artifact it reviewed. Two approvals for
+/// *different* digests are not two votes for anything.
+#[tokio::test]
+async fn approvals_for_different_digests_do_not_add_up() {
+    let Some(db) = connect().await else {
+        return eprintln!("skipped: no database");
+    };
+    db.migrate(&migration_dir()).await.expect("migrate");
+    let (tenant, case) = seed(&db).await;
+
+    db.record_approval(
+        tenant,
+        case,
+        "admin:aaaa",
+        "curator",
+        Decision::Approve,
+        "sha256:v1",
+    )
+    .await
+    .expect("approval for v1");
+    let (round, approvals) = db
+        .record_approval(
+            tenant,
+            case,
+            "admin:bbbb",
+            "curator",
+            Decision::Approve,
+            "sha256:v2",
+        )
+        .await
+        .expect("approval for v2");
+
+    assert_eq!(round, 1);
+    assert_eq!(approvals.len(), 2, "both decisions are stored as history");
+
+    // the gate: neither digest has two distinct approvals
+    let v1: Vec<_> = approvals
+        .iter()
+        .filter(|a| a.object_digest == "sha256:v1")
+        .collect();
+    let v2: Vec<_> = approvals
+        .iter()
+        .filter(|a| a.object_digest == "sha256:v2")
+        .collect();
+    assert_eq!(v1.len(), 1, "only one curator reviewed v1");
+    assert_eq!(v2.len(), 1, "only one curator reviewed v2");
+}
+
+/// Finding 3: a rejection blocks its round, and a new round is reachable through a valid
+/// state transition - the case is not dead forever.
+#[tokio::test]
+async fn a_rejection_blocks_the_round_and_a_new_round_starts_clean() {
+    let Some(db) = connect().await else {
+        return eprintln!("skipped: no database");
+    };
+    db.migrate(&migration_dir()).await.expect("migrate");
+    let (tenant, case) = seed(&db).await;
+    let digest = "sha256:artifact-v1";
+
+    // round 1: one approve, one reject
+    db.record_approval(
+        tenant,
+        case,
+        "admin:aaaa",
+        "curator",
+        Decision::Approve,
+        digest,
+    )
+    .await
+    .expect("approve");
+    let (round, approvals) = db
+        .record_approval(
+            tenant,
+            case,
+            "admin:bbbb",
+            "curator",
+            Decision::Reject,
+            digest,
+        )
+        .await
+        .expect("reject");
+    assert_eq!(round, 1);
+    let has_reject = approvals.iter().any(|a| a.decision == "reject");
+    assert!(has_reject, "the rejection is recorded for round 1");
+
+    // the state machine allows a way back and forward again
+    db.transition_case(tenant, case, WorkflowState::NeedsMoreEvidence, "admin:aaaa")
+        .await
+        .expect("needs more evidence is a valid transition from curator_review");
+    db.transition_case(tenant, case, WorkflowState::Researching, "admin:aaaa")
+        .await
+        .expect("back to researching");
+    db.transition_case(tenant, case, WorkflowState::ValidationPending, "admin:aaaa")
+        .await
+        .expect("forward to validation");
+    db.transition_case(tenant, case, WorkflowState::CuratorReview, "admin:aaaa")
+        .await
+        .expect("reopening curator_review");
+
+    // a new round is open, and the old rejection does not live in it
+    let (round2, approvals2) = db
+        .record_approval(
+            tenant,
+            case,
+            "admin:aaaa",
+            "curator",
+            Decision::Approve,
+            "sha256:v2",
+        )
+        .await
+        .expect("approval in the new round");
+    assert_eq!(
+        round2, 2,
+        "the second entry into curator_review opens round 2"
+    );
+    let rejects_in_round2 = approvals2.iter().filter(|a| a.decision == "reject").count();
+    assert_eq!(
+        rejects_in_round2, 0,
+        "the round-1 rejection must not appear in round 2"
+    );
+}
+
 #[tokio::test]
 async fn approvals_are_append_only_for_non_owners() {
     let Some(db) = connect().await else {

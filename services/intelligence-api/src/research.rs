@@ -47,6 +47,7 @@ pub struct CaseDetail {
     pub updated_at: DateTime<Utc>,
     /// Reports are referenced by id only: the research API does not inline raw
     /// incident content, which belongs to the tenant and stays minimal.
+    pub review_round: i32,
     pub report_ids: Vec<Uuid>,
     /// One entry per approval, with who and when - the evidence for "two distinct
     /// curators".
@@ -58,6 +59,8 @@ pub struct ApprovalRecord {
     pub actor_id: String,
     pub actor_role: String,
     pub decision: String,
+    pub object_digest: String,
+    pub review_round: i32,
     pub occurred_at: DateTime<Utc>,
 }
 
@@ -264,9 +267,10 @@ pub async fn record_approval(
         )
         .await
     {
-        Ok(approvals) => {
-            // Ask the domain rule, not a counter: two distinct curators for a
-            // global publication.
+        Ok((round, approvals)) => {
+            // The policy is asked about *this* round and *this* digest. An approval from
+            // an earlier round, or for another version of the artifact, is history and
+            // does not vote.
             let votes: Vec<Approval> = approvals
                 .iter()
                 .map(|record| Approval {
@@ -277,10 +281,17 @@ pub async fn record_approval(
                         "reject" => Decision::Reject,
                         _ => Decision::RequestChanges,
                     },
+                    review_round: record.review_round,
+                    object_digest: record.object_digest.clone(),
                 })
                 .collect();
 
-            match decide(PublicationChannel::Stable, &votes) {
+            match decide(
+                PublicationChannel::Stable,
+                round,
+                &request.object_digest,
+                &votes,
+            ) {
                 Ok(_approvers) => {
                     if let Err(error) = state
                         .database
@@ -298,6 +309,7 @@ pub async fn record_approval(
                         StatusCode::OK,
                         Json(serde_json::json!({
                             "state": "approved",
+                            "review_round": round,
                             "approvals": approvals,
                         })),
                     )
@@ -307,13 +319,14 @@ pub async fn record_approval(
                     StatusCode::ACCEPTED,
                     Json(serde_json::json!({
                         "state": current.as_str(),
+                        "review_round": round,
                         "approvals": approvals,
                         "pending": detail,
                     })),
                 )
                     .into_response(),
                 Err(Error::Conflict(detail)) => {
-                    Problem::new("rejected", "A reviewer rejected this case", 409)
+                    Problem::new("rejected", "A reviewer rejected this artifact", 409)
                         .with_detail(detail)
                         .into_response()
                 }

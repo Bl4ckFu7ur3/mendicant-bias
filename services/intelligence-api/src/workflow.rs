@@ -88,6 +88,12 @@ pub struct Approval {
     pub actor_id: Uuid,
     pub role: Role,
     pub decision: Decision,
+    /// The review round the decision belongs to. A decision from an earlier round is
+    /// history, not a vote.
+    pub review_round: i32,
+    /// The artifact digest the approver actually reviewed. An approval must never count
+    /// for a different version of the case than the one it named.
+    pub object_digest: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,8 +107,31 @@ pub enum Decision {
 ///
 /// Returns the list of distinct approvers when the requirement is met, so the
 /// caller can store exactly who approved.
-pub fn decide(channel: PublicationChannel, approvals: &[Approval]) -> Result<Vec<Uuid>> {
-    let mut approvers: Vec<Uuid> = approvals
+pub fn decide(
+    channel: PublicationChannel,
+    current_round: i32,
+    artifact_digest: &str,
+    approvals: &[Approval],
+) -> Result<Vec<Uuid>> {
+    // Only decisions of the *open* round, for *this* artifact, are votes. Everything
+    // else is history: an approval for a previous version of the case cannot be replayed
+    // onto a changed one, and a rejection from an earlier round cannot block a new one.
+    let current: Vec<&Approval> = approvals
+        .iter()
+        .filter(|approval| approval.review_round == current_round)
+        .filter(|approval| approval.object_digest == artifact_digest)
+        .collect();
+
+    if current
+        .iter()
+        .any(|approval| approval.decision == Decision::Reject)
+    {
+        return Err(Error::Conflict(
+            "an approver rejected this artifact in the current review round".to_string(),
+        ));
+    }
+
+    let mut approvers: Vec<Uuid> = current
         .iter()
         .filter(|approval| approval.decision == Decision::Approve)
         .filter(|approval| approval.role.may_approve())
@@ -111,19 +140,10 @@ pub fn decide(channel: PublicationChannel, approvals: &[Approval]) -> Result<Vec
     approvers.sort();
     approvers.dedup();
 
-    if approvals
-        .iter()
-        .any(|approval| approval.decision == Decision::Reject)
-    {
-        return Err(Error::Conflict(
-            "an approver rejected this artifact".to_string(),
-        ));
-    }
-
     let required = channel.required_approvals();
     if approvers.len() < required {
         return Err(Error::Forbidden(format!(
-            "{:?} requires {required} distinct approvals, found {}",
+            "{:?} requires {required} distinct approvals for round {current_round}, found {}",
             channel,
             approvers.len()
         )));
@@ -145,6 +165,16 @@ mod tests {
 
     fn human() -> Role {
         Role::Curator
+    }
+
+    fn approval(actor: Uuid, decision: Decision, round: i32, digest: &str) -> Approval {
+        Approval {
+            actor_id: actor,
+            role: Role::Curator,
+            decision,
+            review_round: round,
+            object_digest: digest.to_string(),
+        }
     }
 
     #[test]
@@ -197,82 +227,105 @@ mod tests {
     fn stable_publication_needs_two_distinct_approvers() {
         let first = Uuid::new_v4();
         let second = Uuid::new_v4();
+        let digest = "sha256:abc";
+        let round = 1;
 
         // one curator twice is still one person
         let single = vec![
-            Approval {
-                actor_id: first,
-                role: Role::Curator,
-                decision: Decision::Approve,
-            },
-            Approval {
-                actor_id: first,
-                role: Role::Curator,
-                decision: Decision::Approve,
-            },
+            approval(first, Decision::Approve, round, digest),
+            approval(first, Decision::Approve, round, digest),
         ];
-        assert!(decide(PublicationChannel::Stable, &single).is_err());
+        assert!(decide(PublicationChannel::Stable, round, digest, &single).is_err());
 
         // AI approvals never count
         let with_ai = vec![
-            Approval {
-                actor_id: first,
-                role: Role::Curator,
-                decision: Decision::Approve,
-            },
+            approval(first, Decision::Approve, round, digest),
             Approval {
                 actor_id: second,
                 role: Role::AiWorker,
                 decision: Decision::Approve,
+                review_round: round,
+                object_digest: digest.to_string(),
             },
         ];
-        assert!(decide(PublicationChannel::Stable, &with_ai).is_err());
+        assert!(decide(PublicationChannel::Stable, round, digest, &with_ai).is_err());
 
         let both = vec![
-            Approval {
-                actor_id: first,
-                role: Role::Curator,
-                decision: Decision::Approve,
-            },
-            Approval {
-                actor_id: second,
-                role: Role::Curator,
-                decision: Decision::Approve,
-            },
+            approval(first, Decision::Approve, round, digest),
+            approval(second, Decision::Approve, round, digest),
         ];
-        let approvers = decide(PublicationChannel::Stable, &both).expect("two humans");
+        let approvers =
+            decide(PublicationChannel::Stable, round, digest, &both).expect("two humans");
         assert_eq!(approvers.len(), 2);
     }
 
     #[test]
-    fn candidate_and_preview_need_one_approval() {
-        let one = vec![Approval {
-            actor_id: Uuid::new_v4(),
-            role: Role::Curator,
-            decision: Decision::Approve,
-        }];
-        assert!(decide(PublicationChannel::Candidate, &one).is_ok());
-        assert!(decide(PublicationChannel::Preview, &one).is_ok());
-        assert!(decide(PublicationChannel::Stable, &one).is_err());
+    fn candidate_and_one_approval_is_enough() {
+        let digest = "sha256:abc";
+        let one = vec![approval(Uuid::new_v4(), Decision::Approve, 1, digest)];
+        assert!(decide(PublicationChannel::Candidate, 1, digest, &one).is_ok());
+        assert!(decide(PublicationChannel::Preview, 1, digest, &one).is_ok());
+        assert!(decide(PublicationChannel::Stable, 1, digest, &one).is_err());
     }
 
     #[test]
-    fn a_rejection_blocks_publication() {
+    fn a_rejection_blocks_only_its_own_round() {
+        let digest = "sha256:abc";
         let approvals = vec![
-            Approval {
-                actor_id: Uuid::new_v4(),
-                role: Role::Curator,
-                decision: Decision::Approve,
-            },
-            Approval {
-                actor_id: Uuid::new_v4(),
-                role: Role::Curator,
-                decision: Decision::Reject,
-            },
+            approval(Uuid::new_v4(), Decision::Approve, 1, digest),
+            approval(Uuid::new_v4(), Decision::Reject, 1, digest),
         ];
         assert!(matches!(
-            decide(PublicationChannel::Stable, &approvals),
+            decide(PublicationChannel::Stable, 1, digest, &approvals),
             Err(Error::Conflict(_))
         ));
+    }
+
+    // The finding that started this: an approval for one artifact version must never
+    // count for another.
+    #[test]
+    fn approvals_for_a_different_digest_do_not_count() {
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let mixed = vec![
+            approval(first, Decision::Approve, 1, "sha256:old"),
+            approval(second, Decision::Approve, 1, "sha256:new"),
+        ];
+        // asking for the new digest finds only one vote, not two
+        assert!(decide(PublicationChannel::Stable, 1, "sha256:new", &mixed).is_err());
+        // asking for the old one likewise
+        assert!(decide(PublicationChannel::Stable, 1, "sha256:old", &mixed).is_err());
+    }
+
+    // A rejection from a closed round must not block the new one.
+    #[test]
+    fn a_stale_rejection_does_not_block_a_new_round() {
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let digest = "sha256:new";
+        let approvals = vec![
+            approval(first, Decision::Reject, 1, "sha256:old"),
+            approval(first, Decision::Approve, 2, digest),
+            approval(second, Decision::Approve, 2, digest),
+        ];
+        let approvers = decide(PublicationChannel::Stable, 2, digest, &approvals)
+            .expect("the old rejection belongs to round 1 and must not block round 2");
+        assert_eq!(approvers.len(), 2);
+    }
+
+    // Old approvals do not carry over into a new round.
+    #[test]
+    fn approvals_from_a_closed_round_do_not_count() {
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let digest = "sha256:same";
+        let approvals = vec![
+            approval(first, Decision::Approve, 1, digest),
+            approval(second, Decision::Approve, 1, digest),
+        ];
+        assert!(
+            decide(PublicationChannel::Stable, 2, digest, &approvals).is_err(),
+            "two approvals from round 1 must not satisfy round 2"
+        );
     }
 }
