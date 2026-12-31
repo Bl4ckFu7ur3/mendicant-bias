@@ -21,9 +21,12 @@ async fn seed(db: &Database, consent: Option<(bool, i32)>) -> (Uuid, Uuid) {
     let tenant = Uuid::new_v4();
     let device = Uuid::new_v4();
     let client = db.pool().get().await.expect("connection");
+    // FORCE ROW LEVEL SECURITY binds the owner too, so even a fixture needs a tenant
+    // context before it may write. The tenant row is its own context.
     client
         .batch_execute(&format!(
-            "INSERT INTO tenant_data.tenant (id, name) VALUES ('{tenant}', 'intake');
+            "SELECT set_config('app.tenant_id', '{tenant}', false);
+             INSERT INTO tenant_data.tenant (id, name) VALUES ('{tenant}', 'intake');
              INSERT INTO tenant_data.device
                 (id, tenant_id, public_key_fingerprint, client_version, status)
              VALUES ('{device}', '{tenant}', 'pk-{device}', '0.1.0', 'active');"
