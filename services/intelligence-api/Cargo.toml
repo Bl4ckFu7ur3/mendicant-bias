@@ -24,6 +24,9 @@ deadpool-postgres = "0.14"
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 sha2 = "0.11"
+# signature verification only: the private key never reaches this crate
+ed25519-dalek = { version = "2", features = ["rand_core", "std"] }
+base64 = "0.22"
 
 # HTTP and TLS. rustls does the certificate work; this crate never parses or
 # validates a certificate itself, it only takes the fingerprint rustls verified.

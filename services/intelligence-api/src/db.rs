@@ -757,11 +757,22 @@ impl Database {
     }
 
     /// Consume one attempt and store the challenge.
+    ///
+    /// The public key is validated here, not only in the HTTP handler: a database layer
+    /// that stores whatever string it is handed would let any future caller (a job, a
+    /// second endpoint, a test) bind a value that is not a key at all. The review found
+    /// exactly that - the existing tests bound `pk-<uuid>` values.
     pub async fn claim_invitation(
         &self,
         secret_hash: &str,
         challenge: &str,
+        public_key: &str,
     ) -> Result<Option<(Uuid, chrono::DateTime<chrono::Utc>)>> {
+        if crate::enrollment::parse_public_key(public_key).is_none() {
+            return Err(Error::Validation(
+                "public_key must be a strong base64 Ed25519 key".to_string(),
+            ));
+        }
         let Some((tenant_id, _)) = self.resolve_invitation(secret_hash).await? else {
             return Ok(None);
         };
@@ -771,8 +782,8 @@ impl Database {
         set_tenant(&transaction, tenant_id).await?;
         let claimed = transaction
             .query_opt(
-                "SELECT enrollment_id, tenant_id FROM tenant_data.claim_enrollment($1, $2, $3, 5)",
-                &[&secret_hash.to_string(), &challenge.to_string(), &tenant_id],
+                "SELECT enrollment_id, tenant_id FROM tenant_data.claim_enrollment($1, $2, $3, 5, $4)",
+                &[&secret_hash.to_string(), &challenge.to_string(), &tenant_id, &public_key.to_string()],
             )
             .await?;
         let Some(row) = claimed else {
@@ -791,7 +802,29 @@ impl Database {
         Ok(Some((enrollment_id, expires_at)))
     }
 
-    /// Finalise with the challenge and the verified fingerprint.
+    /// The public key stored on an invitation at claim time.
+    ///
+    /// `None` for unknown, expired or used invitations - the caller must not be able to
+    /// tell those apart.
+    pub async fn enrollment_public_key(&self, secret_hash: &str) -> Result<Option<String>> {
+        let Some((tenant_id, enrollment_id)) = self.resolve_invitation(secret_hash).await? else {
+            return Ok(None);
+        };
+        let mut client = self.connection().await?;
+        let transaction = client.transaction().await?;
+        set_tenant(&transaction, tenant_id).await?;
+        let row = transaction
+            .query_one(
+                "SELECT public_key FROM tenant_data.device_enrollment WHERE id = $1",
+                &[&enrollment_id],
+            )
+            .await?;
+        let key: Option<String> = row.get("public_key");
+        transaction.commit().await?;
+        Ok(key)
+    }
+
+    /// Finalise with the challenge, the verified fingerprint and the proven public key.
     pub async fn complete_enrollment(
         &self,
         secret_hash: &str,
@@ -809,6 +842,8 @@ impl Database {
         set_tenant(&transaction, tenant_id).await?;
         let result = transaction
             .query_opt(
+                // six arguments, as M2 requires; the public key is read by the database
+                // function from the invitation it consumes, not passed by the caller
                 "SELECT * FROM tenant_data.finalize_enrollment_with_challenge($1,$2,$3,$4,$5,$6)",
                 &[
                     &enrollment_id,

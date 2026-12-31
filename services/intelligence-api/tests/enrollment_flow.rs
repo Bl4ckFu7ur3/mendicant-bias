@@ -31,6 +31,15 @@ async fn seed_tenant(db: &Database) -> Uuid {
     tenant
 }
 
+/// A real, strong Ed25519 key in base64 - the database now refuses anything else.
+fn device_key() -> String {
+    use base64::Engine as _;
+    let mut seed = [0u8; 32];
+    seed[..16].copy_from_slice(Uuid::new_v4().as_bytes());
+    let signing = ed25519_dalek::SigningKey::from_bytes(&seed);
+    base64::engine::general_purpose::STANDARD.encode(signing.verifying_key().to_bytes())
+}
+
 fn hash(value: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
@@ -59,7 +68,7 @@ async fn the_full_flow_enrolls_one_device() {
 
     // claim returns a challenge
     let (enrollment_id, _expires) = db
-        .claim_invitation(&secret_hash, "challenge-1")
+        .claim_invitation(&secret_hash, "challenge-1", &device_key())
         .await
         .expect("claim")
         .expect("invitation must be usable");
@@ -92,7 +101,7 @@ async fn a_second_completion_with_the_same_invitation_fails() {
     let tenant = seed_tenant(&db).await;
     let (secret_hash, _) = invite(&db, tenant).await;
 
-    db.claim_invitation(&secret_hash, "challenge-1")
+    db.claim_invitation(&secret_hash, "challenge-1", &device_key())
         .await
         .expect("claim");
     let first = db
@@ -108,7 +117,7 @@ async fn a_second_completion_with_the_same_invitation_fails() {
 
     // the invitation is consumed: claim and complete must both refuse
     assert!(
-        db.claim_invitation(&secret_hash, "challenge-2")
+        db.claim_invitation(&secret_hash, "challenge-2", &device_key())
             .await
             .expect("claim")
             .is_none(),
@@ -138,7 +147,7 @@ async fn a_wrong_challenge_does_not_consume_the_invitation() {
     let tenant = seed(&db).await;
     let (secret_hash, _) = seed_invitation(&db, tenant).await;
 
-    db.claim_invitation(&secret_hash, "right-challenge")
+    db.claim_invitation(&secret_hash, "right-challenge", &device_key())
         .await
         .expect("claim");
 
@@ -175,7 +184,7 @@ async fn an_unknown_secret_never_resolves() {
 
     let unknown = hash("no-such-secret");
     assert!(db
-        .claim_invitation(&unknown, "c")
+        .claim_invitation(&unknown, "c", &device_key())
         .await
         .expect("claim")
         .is_none());
@@ -217,7 +226,7 @@ async fn an_expired_invitation_cannot_be_used() {
         .expect("expired invitation");
 
     assert!(
-        db.claim_invitation(&secret_hash, "c")
+        db.claim_invitation(&secret_hash, "c", &device_key())
             .await
             .expect("claim")
             .is_none(),
@@ -237,7 +246,9 @@ async fn a_fingerprint_bound_once_cannot_enroll_again() {
 
     // first enrollment with this certificate
     let (first_hash, _) = seed_invitation(&db, tenant).await;
-    db.claim_invitation(&first_hash, "c1").await.expect("claim");
+    db.claim_invitation(&first_hash, "c1", &device_key())
+        .await
+        .expect("claim");
     assert!(db
         .complete_enrollment(&first_hash, "c1", &fingerprint, "0.1.0")
         .await
@@ -246,7 +257,7 @@ async fn a_fingerprint_bound_once_cannot_enroll_again() {
 
     // a second invitation cannot bind the same certificate to another device
     let (second_hash, _) = seed_invitation(&db, tenant).await;
-    db.claim_invitation(&second_hash, "c2")
+    db.claim_invitation(&second_hash, "c2", &device_key())
         .await
         .expect("claim");
     let second = db
