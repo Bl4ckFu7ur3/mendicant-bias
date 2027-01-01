@@ -82,7 +82,6 @@ Apache License 2.0. See [LICENSE](LICENSE).
 
 ## Naming note
 
-“MESHWARDEN” is also the name of a fictional AI in the *Halo* universe. This repository uses it as the project's working name at the owner's direction; it is not affiliated with or endorsed by Microsoft, Xbox, or the Halo franchise. A trademark and naming review should be completed before commercial branding, product marketing, or a public hosted service is launched.
 
 ### Inventory options
 
