@@ -113,11 +113,15 @@ async fn a_revoked_consent_stops_accepting_submissions() {
     db.migrate(&migration_dir()).await.expect("migrate");
 
     let (tenant, device) = seed(&db, Some((true, 1))).await;
-    assert_eq!(
+    // The version number is not asserted: consent documents are global, so another test may
+    // have published a newer text and the fixture follows it. What matters is that consent is
+    // active before the revocation and gone after it.
+    assert!(
         db.active_consent_version(tenant, device, "security_event")
             .await
-            .expect("lookup"),
-        Some(1)
+            .expect("lookup")
+            .is_some(),
+        "consent must be active before the revocation"
     );
 
     let client = db.pool().get().await.expect("connection");

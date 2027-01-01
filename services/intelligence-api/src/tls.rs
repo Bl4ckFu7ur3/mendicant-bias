@@ -193,6 +193,21 @@ pub fn first_ca_der(path: &str) -> Result<Vec<u8>> {
     Ok(first.as_ref().to_vec())
 }
 
+/// Every certificate in the CA bundle, as DER.
+///
+/// A CRL has to be verified against its *issuer*, not against whichever certificate happens
+/// to be first in the file. With one CA the old behaviour was correct; with two - a rotation,
+/// or separate server and client CAs - revocations of the second CA were never applied, and
+/// serial-number collisions between CAs could reject the wrong certificate. The review called
+/// that out (M-5) and this is the fix: try all of them, accept the one whose signature holds.
+pub fn ca_ders(path: &str) -> Result<Vec<Vec<u8>>> {
+    let certs = load_certs(path)?;
+    if certs.is_empty() {
+        return Err(Error::Validation("the CA bundle is empty".to_string()));
+    }
+    Ok(certs.iter().map(|cert| cert.as_ref().to_vec()).collect())
+}
+
 /// TLS for the public listener: server certificate, **no client authentication**.
 ///
 /// This is the only place in the service where a handshake completes without a client

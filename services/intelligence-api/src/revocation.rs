@@ -66,6 +66,28 @@ impl RevocationList {
     /// next to the service cannot revoke arbitrary devices. The validity window is checked
     /// against `now` (unix seconds): a stale list is a list that no longer describes
     /// reality.
+    /// Parse against any of the operator CAs.
+    ///
+    /// A bundle may hold more than one CA (rotation, or separate server and client CAs). The
+    /// list belongs to exactly one of them, and only that one verifies its signature - so the
+    /// issuer is found rather than assumed. The previous version always used the first
+    /// certificate of the bundle, which silently ignored revocations published by any other.
+    pub fn parse_any(
+        bytes: &[u8],
+        issuer_ders: &[Vec<u8>],
+        now: i64,
+        source: PathBuf,
+    ) -> Result<Self, String> {
+        let mut last = String::from("no CA certificate given");
+        for issuer in issuer_ders {
+            match Self::parse(bytes, issuer, now, source.clone()) {
+                Ok(list) => return Ok(list),
+                Err(error) => last = error,
+            }
+        }
+        Err(last)
+    }
+
     pub fn parse(
         bytes: &[u8],
         issuer_der: &[u8],
@@ -123,6 +145,34 @@ impl RevocationList {
     /// Called before a handshake is accepted, so a fresh CRL takes effect without a
     /// restart. Otherwise a revocation would only apply after an operator restarts the
     /// service, which is exactly when nobody is around.
+    /// Reload and re-verify against any of the operator CAs.
+    ///
+    /// Same as `reload_if_changed`, but a bundle may hold several CAs and the list belongs to
+    /// exactly one of them.
+    pub fn reload_against_any(
+        &mut self,
+        issuer_ders: &[Vec<u8>],
+        now: i64,
+    ) -> Result<bool, String> {
+        let Ok(metadata) = std::fs::metadata(&self.source) else {
+            return Ok(false);
+        };
+        let Ok(modified) = metadata.modified() else {
+            return Ok(false);
+        };
+        if modified <= self.loaded_at {
+            return Ok(false);
+        }
+        let bytes = std::fs::read(&self.source)
+            .map_err(|error| format!("cannot read {}: {error}", self.source.display()))?;
+        let fresh = Self::parse_any(&bytes, issuer_ders, now, self.source.clone())?;
+        self.serials = fresh.serials;
+        self.this_update = fresh.this_update;
+        self.next_update = fresh.next_update;
+        self.loaded_at = modified;
+        Ok(true)
+    }
+
     pub fn reload_if_changed(&mut self, issuer_der: &[u8], now: i64) -> Result<bool, String> {
         let metadata = std::fs::metadata(&self.source)
             .map_err(|error| format!("cannot stat {}: {error}", self.source.display()))?;
@@ -161,7 +211,9 @@ fn pem_or_der(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
 #[derive(Debug)]
 pub struct RevocationChecker {
     list: RwLock<Option<RevocationList>>,
-    issuer_der: Vec<u8>,
+    /// Every CA of the operator bundle - the list is verified against its issuer, which may
+    /// be any of them.
+    issuer_ders: Vec<Vec<u8>>,
 }
 
 impl RevocationChecker {
@@ -169,14 +221,14 @@ impl RevocationChecker {
     pub fn disabled() -> Self {
         Self {
             list: RwLock::new(None),
-            issuer_der: Vec::new(),
+            issuer_ders: Vec::new(),
         }
     }
 
-    pub fn new(list: RevocationList, issuer_der: Vec<u8>) -> Self {
+    pub fn new(list: RevocationList, issuer_ders: Vec<Vec<u8>>) -> Self {
         Self {
             list: RwLock::new(Some(list)),
-            issuer_der,
+            issuer_ders,
         }
     }
 
@@ -197,8 +249,29 @@ impl RevocationChecker {
         if let Some(list) = guard.as_mut() {
             // A failed reload keeps the previous list: a broken new file must not
             // silently turn revocation off.
-            let _ = list.reload_if_changed(&self.issuer_der, now);
+            let _ = list.reload_against_any(&self.issuer_ders, now);
+
+            // The review found that `nextUpdate` was only checked when the file was read: a
+            // service that started with a valid list ran past its expiry indefinitely, and
+            // the promise "a stale list is refused" quietly stopped being true. Refusing the
+            // list at runtime would mean turning revocation off mid-flight, which is worse -
+            // so the service keeps the entries and says so, loudly, every refresh.
+            if list.is_stale(now) {
+                eprintln!(
+                    "warning: the CRL at {} expired (nextUpdate passed); no new revocations \
+                     are being picked up. Publish a fresh list.",
+                    list.source().display()
+                );
+            }
         }
+    }
+
+    /// Whether the configured list has expired - for the health endpoint.
+    pub fn is_stale(&self, now: i64) -> bool {
+        self.list
+            .read()
+            .map(|guard| guard.as_ref().is_some_and(|list| list.is_stale(now)))
+            .unwrap_or(true)
     }
 
     pub fn is_configured(&self) -> bool {

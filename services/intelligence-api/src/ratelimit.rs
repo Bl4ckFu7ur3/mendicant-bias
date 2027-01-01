@@ -102,12 +102,28 @@ impl RateLimiter {
             }
         };
 
-        if buckets.len() >= self.max_keys && !buckets.contains_key(key) {
-            // The table is full. Refuse the *new* caller rather than evicting somebody
-            // else's history: eviction would be a way to reset one's own budget.
-            return Decision::Denied {
-                retry_after: Duration::from_secs(1),
-            };
+        // Review finding M-2: without expiry the table was a one-way street. 10 000 distinct
+        // peer addresses - trivial over IPv6 - filled it and every *new* caller got 429 until
+        // the process restarted. The attacker's own entries were long idle by then.
+        //
+        // Evicting only buckets that have refilled completely is safe: such a caller has its
+        // full budget back, so dropping the entry changes nothing for them. An attacker
+        // cannot use this to reset a budget, because a bucket that has refilled has nothing
+        // to reset.
+        if buckets.len() >= self.max_keys {
+            let full = self.capacity;
+            let refill = self.refill_per_second;
+            buckets.retain(|_, bucket| {
+                let elapsed = now
+                    .saturating_duration_since(bucket.last_refill)
+                    .as_secs_f64();
+                (bucket.tokens + elapsed * refill).min(full) < full
+            });
+            if buckets.len() >= self.max_keys && !buckets.contains_key(key) {
+                return Decision::Denied {
+                    retry_after: Duration::from_secs(1),
+                };
+            }
         }
 
         let capacity = self.capacity;
@@ -253,5 +269,38 @@ mod tests {
             assert_eq!(claim.check_at("d", now), Decision::Allowed);
         }
         assert!(matches!(claim.check_at("d", now), Decision::Denied { .. }));
+    }
+
+    /// Review finding M-2: with no expiry, 10 000 distinct keys made every *new* caller fail
+    /// permanently. Now a filled table is pruned of buckets that have refilled - those
+    /// callers have their full budget back, so dropping them changes nothing for them.
+    #[test]
+    fn a_full_table_recovers_instead_of_locking_everyone_out() {
+        let limiter = RateLimiter::new(1, 1.0); // one token, one per second
+        let start = Instant::now();
+
+        // fill it
+        for index in 0..limiter.max_keys {
+            assert_eq!(
+                limiter.check_at(&format!("k{index}"), start),
+                Decision::Allowed
+            );
+        }
+
+        // one second later every bucket has refilled; a new caller must be let in
+        let later = start + Duration::from_secs(2);
+        assert_eq!(
+            limiter.check_at("a-new-caller", later),
+            Decision::Allowed,
+            "an idle table must not lock out newcomers forever"
+        );
+
+        // and a caller who is actively consuming is not evicted: after refilling, one token
+        // is taken, so the bucket is not full and survives a second prune
+        assert_eq!(limiter.check_at("busy", later), Decision::Allowed);
+        assert!(matches!(
+            limiter.check_at("busy", later),
+            Decision::Denied { .. }
+        ));
     }
 }
