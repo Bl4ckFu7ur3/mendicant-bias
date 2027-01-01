@@ -221,6 +221,38 @@ impl Database {
         Ok(rows.first().map(|row| row.get("version")))
     }
 
+    /// Is this device's consent current *for the published text*, not just present?
+    ///
+    /// The database function answers the whole question: row exists, enabled, not revoked,
+    /// not expired, the submitted version matches, and no newer consent text has been
+    /// published since. Checking only the device row (the previous behaviour) meant that
+    /// publishing a new consent text changed nothing.
+    pub async fn consent_is_current(
+        &self,
+        tenant_id: Uuid,
+        device_id: Uuid,
+        category: &str,
+        submitted_version: i32,
+    ) -> Result<bool> {
+        let mut client = self.connection().await?;
+        let transaction = client.transaction().await?;
+        set_tenant(&transaction, tenant_id).await?;
+        let row = transaction
+            .query_one(
+                "SELECT tenant_data.consent_is_current($1, $2, $3, $4)",
+                &[
+                    &tenant_id,
+                    &device_id,
+                    &category.to_string(),
+                    &submitted_version,
+                ],
+            )
+            .await?;
+        let current: bool = row.get(0);
+        transaction.commit().await?;
+        Ok(current)
+    }
+
     /// Insert an incident, returning `(id, received_at, was_duplicate)`.
     ///
     /// Deduplication is the database's job: the unique index on

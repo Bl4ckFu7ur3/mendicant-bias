@@ -180,17 +180,13 @@ ok "consent active and visible to the device"
 
 # ------------------------------------------------------------------ 8. withdrawal
 step "8. Consent withdrawn"
-# Migration 0017 requires a consent version to name a *published* text. Publishing version 2
-# is what an operator does before changing the agreement; without it the database refuses.
-# The first run of this test stopped exactly here - the rule works.
+# No new consent text, no superuser: a withdrawal ends an agreement, it does not start a new
+# one. The previous version of this test published v2 with psql as postgres first - which
+# hid the fact that withdrawal was impossible through the product (review finding H-2).
 psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$DB_NAME" -q -c \
-    "INSERT INTO tenant_data.consent_document (category, version, text_digest, source)
-     VALUES ('security_event', 2, encode(sha256(convert_to('e2e v2', 'UTF8')), 'hex'), 'e2e')
-     ON CONFLICT (category, version) DO NOTHING" >/dev/null 2>&1
-psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$DB_NAME" -q -c \
-    "SELECT tenant_data.set_consent('$TENANT', '$DEVICE_ID', 'security_event', false, 2, 'admin:e2e')" \
-    >/dev/null 2>&1 || fail "set_consent(version 2, revoke) failed"
-ok "consent withdrawn (version 2, after publishing that version)"
+    "SELECT tenant_data.set_consent('$TENANT', '$DEVICE_ID', 'security_event', false, 1, 'admin:e2e')" \
+    >/dev/null 2>&1 || fail "withdrawal with the current version failed - H-2 is back"
+ok "consent withdrawn without a new consent text"
 
 # ------------------------------------------------------------------ 9. no telemetry
 step "9. After withdrawal no telemetry is accepted"

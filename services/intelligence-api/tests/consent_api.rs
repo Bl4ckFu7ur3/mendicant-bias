@@ -45,6 +45,21 @@ async fn publish(db: &Database, tenant: uuid::Uuid, category: &str, version: i32
     transaction.commit().await.expect("commit");
 }
 
+/// Consent documents are global - they carry no tenant - so a test that publishes v2 makes
+/// every other test's v1 *stale by design* (migration 0019). That is correct behaviour and
+/// it broke unrelated intake tests until they noticed. Removing the extra version restores
+/// the fixture state the rest of the suite expects.
+async fn unpublish(db: &Database, category: &str, version: i32) {
+    let client = db.pool().get().await.expect("connection");
+    client
+        .execute(
+            "DELETE FROM tenant_data.consent_document WHERE category = $1 AND version = $2",
+            &[&category, &version],
+        )
+        .await
+        .expect("unpublish");
+}
+
 async fn seed_tenant_with_device(db: &Database) -> (Uuid, Uuid) {
     let tenant = Uuid::new_v4();
     let device = Uuid::new_v4();
@@ -118,6 +133,7 @@ async fn granting_consent_writes_history_and_audit() {
         .map(|row| row.get("version"))
         .collect();
     assert_eq!(versions, vec![1, 2], "both versions must be recorded");
+    unpublish(&db, "security_event", 2).await;
 
     // audit: one event per change, with the actor
     let actions: Vec<String> = client

@@ -137,16 +137,19 @@ async fn ingest(
 ) -> Result<Option<Accepted>, Error> {
     validate(&submission)?;
 
-    // Consent is read through the tenant context, so RLS scopes it to this tenant.
-    let consent_version = database
-        .active_consent_version(identity.tenant_id, identity.device_id, &submission.category)
+    // Consent is decided by the database, in one question: is this device's agreement the
+    // *current* one? That covers the row, the revocation, the expiry, the submitted version
+    // and - the part that was missing - whether a newer consent text has been published
+    // since. Comparing only against the device's own row meant publishing v2 changed nothing.
+    let current = database
+        .consent_is_current(
+            identity.tenant_id,
+            identity.device_id,
+            &submission.category,
+            submission.consent_version,
+        )
         .await?;
-
-    let Some(active_version) = consent_version else {
-        return Ok(None); // no consent row at all
-    };
-    if active_version != submission.consent_version {
-        // A device cannot pin an old version to bypass a revocation.
+    if !current {
         return Ok(None);
     }
 
