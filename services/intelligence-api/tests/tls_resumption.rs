@@ -74,18 +74,16 @@ struct ServerMaterial {
     server_der: CertificateDer<'static>,
     server_key: PrivateKeyDer<'static>,
 }
-
-/// The question this test was written for: does a resumed handshake skip the client
-/// certificate check?
+/// Session resumption must stay disabled, because rustls skips the client-certificate
+/// verifier on a resumed handshake.
 ///
-/// I could not answer it. The harness never reached `verify_client_cert` even though both
-/// sides reported a completed handshake, and I could not tell whether the fault was in my
-/// harness or in the library. Rather than leave a guess in place, the service now disables
-/// resumption entirely - and *that* is what this test proves: no session cache, no ticketer,
-/// so every handshake carries a certificate and every handshake runs the revocation check.
+/// `examples/mtls_minimal.rs` demonstrates it: with the default settings the verifier is
+/// called once for the first handshake and **not again** for a resumed second one; with
+/// resumption disabled it is called every time. A revocation issued after the first handshake
+/// would therefore not take effect until the ticket expires.
 ///
-/// If someone later re-enables resumption for performance, this test fails and forces the
-/// question to be answered first.
+/// The service disables both halves - the TLS 1.2 session cache and the TLS 1.3 ticketer - and
+/// this test fails if either comes back.
 #[test]
 fn the_server_does_not_allow_session_resumption() {
     let material = material();

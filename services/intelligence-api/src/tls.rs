@@ -87,25 +87,21 @@ pub fn server_config_with_revocation(
         .with_single_cert(certs, key)
         .map_err(|error| Error::Validation(format!("unsupported server certificate: {error}")))?;
 
-    // Session resumption disabled, on purpose. With TLS 1.3 a resumed handshake presents a
-    // ticket, not a certificate. Whether rustls then still calls the client-certificate
-    // verifier decides whether a revocation takes effect immediately or only after the ticket
-    // lifetime (12 h by default). I could not settle that with a test of my own - the verifier
-    // was never reached in my harness, and I cannot tell whether that was the harness or the
-    // library. Turning resumption off removes the question instead of guessing: every
-    // handshake carries a certificate, so every handshake runs the revocation check. The cost
-    // is a full handshake per connection, negligible next to a revocation that never applies.
-
-    // Session resumption disabled, on purpose.
+    // Session resumption disabled - **because the check is skipped when it is on**.
     //
-    // With TLS 1.3 a resumed handshake presents a ticket, not a certificate. Whether rustls
-    // then still calls the client-certificate verifier decides whether a revocation takes
-    // effect immediately or only after the ticket lifetime (12 h by default). I could not
-    // settle that question with a test of my own: in my harness the verifier was never
-    // reached, and I cannot tell whether that was my harness or the library.
+    // The question was whether a resumed TLS handshake still calls the client-certificate
+    // verifier. `examples/mtls_minimal.rs` answers it with two counters:
     //
-    // Turning resumption off removes the question instead of guessing at it. Both halves have
-    // to go - the session cache (TLS 1.2 session IDs) and the ticketer (TLS 1.3 tickets):
+    //     resumption default:  handshake 1 -> 1 call, handshake 2 -> 1 call   (skipped)
+    //     resumption disabled: handshake 1 -> 1 call, handshake 2 -> 2 calls  (verified)
+    //
+    // So a certificate revoked after the first handshake stays usable until the ticket
+    // expires. With a 15-minute connection lifetime and tickets living far longer, that means
+    // a revocation that silently does not apply - exactly what CRL checking is supposed to
+    // prevent.
+    //
+    // Both halves have to be disabled; dropping only one leaves the other mechanism working.
+    // The cost is a full handshake per connection, which is negligible here.
     config.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
     config.ticketer = Arc::new(NoTickets);
 
