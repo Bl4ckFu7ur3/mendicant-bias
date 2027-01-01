@@ -35,6 +35,20 @@ async fn seed(db: &Database, consent: Option<(bool, i32)>) -> (Uuid, Uuid) {
         .expect("seed");
 
     if let Some((enabled, version)) = consent {
+        // Consent documents are global (they carry no tenant), so another test may have
+        // published a newer text than the caller asked for. A consent that names an older
+        // version is *stale by design* since migration 0014 - so the fixture uses at least
+        // the newest published version instead of a hard-coded number.
+        let latest: i32 = client
+            .query_one(
+                "SELECT COALESCE(max(version), 0) FROM tenant_data.consent_document
+                  WHERE category = 'security_event'",
+                &[],
+            )
+            .await
+            .expect("latest consent version")
+            .get(0);
+        let version = version.max(latest);
         client
             .execute(
                 "INSERT INTO tenant_data.consent
@@ -330,10 +344,13 @@ use tower::ServiceExt;
 
 /// A body of exactly `size` bytes that is valid JSON: the filler is trailing
 /// whitespace inside the object, which JSON permits.
-fn body_of_size(size: usize, summary: &str) -> Vec<u8> {
+/// A body of exactly `size` bytes. `consent_version` is a parameter because consent
+/// documents are global: another test may have published a newer text, and this fixture has
+/// to name the version that is current, not a hard-coded 1.
+fn body_of_size(size: usize, summary: &str, consent_version: i32) -> Vec<u8> {
     let base = format!(
-        r#"{{"schema_version":"1.0","consent_version":1,"category":"security_event","occurred_at":"2026-12-30T12:00:00Z","summary":"{}","client_event_id":"client-event-limit-0001","indicators":{{"hashes":[],"packages":[],"ports":[]}}}}"#,
-        summary
+        r#"{{"schema_version":"1.0","consent_version":{},"category":"security_event","occurred_at":"2026-12-30T12:00:00Z","summary":"{}","client_event_id":"client-event-limit-0001","indicators":{{"hashes":[],"packages":[],"ports":[]}}}}"#,
+        consent_version, summary
     );
     let mut body = base.into_bytes();
     if body.len() < size {
@@ -346,7 +363,7 @@ fn body_of_size(size: usize, summary: &str) -> Vec<u8> {
     body
 }
 
-async fn router_with_device(db: &Database) -> (axum::Router, String) {
+async fn router_with_device(db: &Database) -> (axum::Router, String, i32) {
     let (tenant, device) = seed(db, Some((true, 1))).await;
     let fingerprint = format!("{:064x}", uuid::Uuid::new_v4().as_u128());
     db.pool()
@@ -361,7 +378,21 @@ async fn router_with_device(db: &Database) -> (axum::Router, String) {
         .expect("fingerprint");
     let state = Arc::new(AppState::new(db.clone()));
     let _ = tenant;
-    (device_router(state), fingerprint)
+    // the consent version the fixture actually used - see `seed`
+    let version: i32 = db
+        .pool()
+        .get()
+        .await
+        .expect("connection")
+        .query_one(
+            "SELECT COALESCE(max(version), 0) FROM tenant_data.consent_document
+              WHERE category = 'security_event'",
+            &[],
+        )
+        .await
+        .expect("version")
+        .get(0);
+    (device_router(state), fingerprint, version)
 }
 
 fn request_with(fingerprint: &str, body: Vec<u8>) -> Request<Body> {
@@ -386,10 +417,10 @@ async fn the_body_limit_is_enforced_before_parsing() {
         return eprintln!("skipped: no database");
     };
     db.migrate(&migration_dir()).await.expect("migrate");
-    let (router, fingerprint) = router_with_device(&db).await;
+    let (router, fingerprint, version) = router_with_device(&db).await;
 
     // exactly at the limit
-    let at_limit = body_of_size(65_536, "at the limit");
+    let at_limit = body_of_size(65_536, "at the limit", version);
     assert_eq!(at_limit.len(), 65_536);
     let response = router
         .clone()
