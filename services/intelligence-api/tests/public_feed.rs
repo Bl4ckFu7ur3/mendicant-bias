@@ -5,6 +5,7 @@
 //! distinct curators.
 
 use intelligence_api::db::Database;
+use intelligence_api::workflow::Decision;
 use std::path::Path;
 use uuid::Uuid;
 
@@ -388,4 +389,124 @@ async fn db_public_record(id: &Uuid) -> Option<intelligence_api::intelligence::P
     let url = std::env::var("MB_OWNER_DATABASE_URL").ok()?;
     let database = intelligence_api::db::Database::connect(&url, 2).ok()?;
     database.public_record(*id).await.ok().flatten()
+}
+
+/// Two certificates of the same person are one curator, not two.
+///
+/// Review finding M-6: counting distinct `actor_id` values counted certificates and called them
+/// people, so one operator holding two certificates could approve a global publication alone.
+/// The rule existed and measured the wrong thing.
+///
+/// The check goes through `record_case_approval`, which resolves the person from the certificate
+/// table - so this exercises the real path, not a hand-written row.
+#[tokio::test]
+async fn one_person_with_two_certificates_cannot_publish_alone() {
+    let Some(admin) = owner().await else {
+        return eprintln!("skipped: no owner connection");
+    };
+    admin.migrate(&migrations()).await.expect("migrate");
+
+    let tenant = Uuid::new_v4();
+    let case = Uuid::new_v4();
+    let person = Uuid::new_v4();
+    let client = admin.pool().get().await.expect("connection");
+    let api = Database::connect(
+        &std::env::var("MB_API_DATABASE_URL").expect("MB_API_DATABASE_URL"),
+        2,
+    )
+    .expect("api connection");
+
+    client
+        .execute(
+            "INSERT INTO tenant_data.tenant (id, name) VALUES ($1, 'm6')",
+            &[&tenant],
+        )
+        .await
+        .expect("tenant");
+    client
+        .execute(
+            "INSERT INTO tenant_data.research_case
+                (id, tenant_id, state, assigned_role, created_at, updated_at, review_round)
+             VALUES ($1, $2, 'approved', 'curator', now(), now(), 1)",
+            &[&case, &tenant],
+        )
+        .await
+        .expect("case");
+
+    // Two certificates, fingerprint and person fixed, both belonging to the same human.
+    let mut actors = Vec::new();
+    for index in 0..2u8 {
+        let mut fingerprint = format!("{:064x}", Uuid::new_v4().as_u128());
+        // keep the first 16 characters stable so the actor name is predictable
+        fingerprint.replace_range(..16, &format!("{:016x}", index as u128 + 1));
+        client
+            .execute(
+                "INSERT INTO tenant_data.admin_certificate
+                    (fingerprint, tenant_id, role, label, person_id)
+                 VALUES ($1, $2, 'curator', $3, $4)",
+                &[&fingerprint, &tenant, &format!("cert-{index}"), &person],
+            )
+            .await
+            .expect("admin certificate");
+        actors.push(format!("admin:{}", &fingerprint[..16]));
+    }
+
+    // Both approvals arrive through the real path, which resolves the person per certificate.
+    for actor in &actors {
+        api.record_approval(
+            tenant,
+            case,
+            actor,
+            "curator",
+            Decision::Approve,
+            "digest:v1",
+        )
+        .await
+        .expect("approval");
+    }
+
+    let refused = client
+        .execute(
+            "SELECT * FROM public_intel.publish_from_case($1, $2, 'admin:test')",
+            &[&case, &tenant],
+        )
+        .await;
+    assert!(
+        refused.is_err(),
+        "one person holding two certificates must not satisfy the two-person rule"
+    );
+
+    // A second *person* is enough.
+    let mut other_fingerprint = format!("{:064x}", uuid::Uuid::new_v4().as_u128());
+    other_fingerprint.replace_range(..16, "00000000000000ff");
+    client
+        .execute(
+            "INSERT INTO tenant_data.admin_certificate
+                (fingerprint, tenant_id, role, label, person_id)
+             VALUES ($1, $2, 'curator', 'other', gen_random_uuid())",
+            &[&other_fingerprint, &tenant],
+        )
+        .await
+        .expect("second person certificate");
+
+    api.record_approval(
+        tenant,
+        case,
+        &format!("admin:{}", &other_fingerprint[..16]),
+        "curator",
+        Decision::Approve,
+        "digest:v1",
+    )
+    .await
+    .expect("approval by a second person");
+
+    let published: i64 = client
+        .query_one(
+            "SELECT count(*) FROM public_intel.publish_from_case($1, $2, 'admin:test')",
+            &[&case, &tenant],
+        )
+        .await
+        .expect("publication with two people")
+        .get(0);
+    assert_eq!(published, 1, "two distinct people must be able to publish");
 }
