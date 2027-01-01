@@ -434,3 +434,80 @@ async fn concurrent_fingerprint_conflict_leaves_the_loser_usable() {
         "the losing invitation must work on a retry with another certificate"
     );
 }
+
+/// A failed finalisation must put the invitation back - deterministically, not by luck.
+///
+/// The concurrency test found this in CI and was green locally 5/5: the race only lands in the
+/// failure window under the right timing. This test forces the same path without timing. The
+/// certificate is already bound to a device in *another tenant*, so the tenant-scoped
+/// pre-check cannot see it (RLS) and the insert hits `device_certificate_idx`.
+///
+/// Migration 0016 caught that error and returned - but in PL/pgSQL an exception block is a
+/// subtransaction, so only the insert was rolled back. The `UPDATE ... SET used_at` that had
+/// already consumed the invitation survived, and the caller was locked out of its own
+/// invitation with no way to retry.
+#[tokio::test]
+async fn a_lost_race_leaves_the_invitation_usable() {
+    let Some(db) = connect().await else {
+        return eprintln!("skipped: no database");
+    };
+    db.migrate(&migration_dir()).await.expect("migrate");
+
+    let shared = format!("{:064x}", Uuid::new_v4().as_u128());
+    let winner = seed_tenant(&db).await;
+    let loser = seed_tenant(&db).await;
+
+    // The winner binds the certificate directly - no invitation needed for that.
+    db.pool()
+        .get()
+        .await
+        .expect("connection")
+        .execute(
+            "INSERT INTO tenant_data.device
+                (id, tenant_id, public_key_fingerprint, client_version, certificate_fingerprint,
+                 status, public_key)
+             VALUES (gen_random_uuid(), $1, 'pk-winner', '0.1.0', $2, 'active', 'pk-winner')",
+            &[&winner, &shared],
+        )
+        .await
+        .expect("winner device");
+
+    // The loser gets an invitation, claims it, and tries the same certificate.
+    let enrollment = seed_invitation(&db, loser).await;
+    let loser_device = Uuid::new_v4();
+    let client = db.pool().get().await.expect("connection");
+
+    let finalized = client
+        .query(
+            "SELECT * FROM tenant_data.finalize_enrollment_with_challenge($1,$2,$3,$4,$5,$6)",
+            &[
+                &enrollment,
+                &loser,
+                &loser_device,
+                &shared,
+                &"0.1.0".to_string(),
+                &"challenge".to_string(),
+            ],
+        )
+        .await
+        .expect("finalize must not raise");
+
+    assert!(
+        finalized.is_empty(),
+        "the loser must not get a device - the certificate is already bound"
+    );
+
+    // THE point: the invitation is still unused, so a retry is possible.
+    let used: bool = client
+        .query_one(
+            "SELECT used_at IS NOT NULL FROM tenant_data.device_enrollment WHERE id = $1",
+            &[&enrollment],
+        )
+        .await
+        .expect("used_at")
+        .get(0);
+    assert!(
+        !used,
+        "a failed enrolment must not consume the invitation - the caller has to be able to retry"
+    );
+}

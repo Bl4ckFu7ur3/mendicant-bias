@@ -31,6 +31,25 @@ liveness endpoint there would be useless to a supervisor.
 | `MB_OCSP_URL` | no | **Not implemented.** Setting it stops the service at startup, deliberately: a half-implemented OCSP would look like a revocation check without being one |
 | `MB_FEED_BIND` | no | Address of the **public** listener for the read-only intelligence feed, e.g. `0.0.0.0:8444`. Off by default: without it there is no port and no surface. This listener uses TLS with the server certificate but **no client authentication**, and mounts only the two feed routes plus `/healthz`. Binding a wildcard address requires `MB_FEED_ALLOW_WILDCARD=1` |
 | `MB_FEED_ALLOW_WILDCARD` | no | Set to `1` to acknowledge that `MB_FEED_BIND` listens on every interface without client authentication |
+
+### Grenzen des öffentlichen Listeners
+
+Der Listener ist die einzige Fläche, die ein anonymer Aufrufer erreicht, und entsprechend eng
+gebunden:
+
+| Grenze | Wert | Warum |
+|---|---|---|
+| Gleichzeitige Verbindungen | 256 | Ohne Obergrenze akzeptiert der Listener, bis die Deskriptoren ausgehen — die eine Ressource, die ein anonymer Aufrufer gezielt erschöpfen kann |
+| TLS-Handshake | 10 s | Ein Peer, der ein halbes Hello sendet und wartet, hält sonst einen Platz unbe­grenzt |
+| Verbindungslebensdauer | 15 min | Wie beim mTLS-Pfad: eine offen gehaltene Keep-Alive-Verbindung ist für den Aufrufer billig und kostet hier einen Platz |
+| Rate-Limit pro Peer-Adresse | 60 sofort, 2/s | Siehe unten |
+
+**Hinter einem Reverse Proxy greift das Rate-Limit nicht wie gedacht.** Es schlüsselt auf die
+Peer-Adresse, und hinter einem Proxy ist das immer dieselbe — dann teilen sich *alle* Clients
+einen Bucket (60 Burst, 2/s), und ein einzelner Client kann den Feed für alle lahmlegen. Das
+ist bewusst so (der `X-Forwarded-For`-Header ist fälschbar und wird nicht geglaubt), aber es
+muss beim Betrieb berücksichtigt werden: Entweder der Listener steht direkt im Netz, oder das
+Rate-Limit gehört in den Proxy.
 | `MB_BIND` | no | API listener, default `127.0.0.1:8443` |
 | `MB_MANAGEMENT_BIND` | no | management listener, default `127.0.0.1:8082` |
 
