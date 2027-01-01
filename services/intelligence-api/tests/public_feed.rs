@@ -300,3 +300,92 @@ async fn a_published_record_cannot_be_edited_or_deleted() {
         .get(0);
     assert_eq!(product, "widget", "the content must be untouched");
 }
+
+/// A case that meets every condition actually publishes.
+///
+/// This is the test that was missing. Every other test around publication asserted a *refusal*,
+/// and a test that only checks that something does not work cannot distinguish a correct refusal
+/// from a function that is broken outright - which `publish_from_case` was, twice over: it
+/// required a state the schema does not allow, and read a column that does not exist.
+#[tokio::test]
+async fn an_approved_case_with_two_curators_actually_publishes() {
+    let Some(admin) = owner().await else {
+        return eprintln!("skipped: no owner connection");
+    };
+    admin.migrate(&migrations()).await.expect("migrate");
+
+    let tenant = Uuid::new_v4();
+    let case = Uuid::new_v4();
+    let client = admin.pool().get().await.expect("connection");
+
+    client
+        .execute(
+            "INSERT INTO tenant_data.tenant (id, name) VALUES ($1, 'publish-ok')",
+            &[&tenant],
+        )
+        .await
+        .expect("tenant");
+    client
+        .execute(
+            "INSERT INTO tenant_data.research_case
+                (id, tenant_id, state, assigned_role, created_at, updated_at, review_round)
+             VALUES ($1, $2, 'approved', 'curator', now(), now(), 1)",
+            &[&case, &tenant],
+        )
+        .await
+        .expect("case");
+
+    // Two different curators over the same artifact.
+    for actor in ["admin:curator-one", "admin:curator-two"] {
+        client
+            .execute(
+                "INSERT INTO audit.case_approval
+                    (id, tenant_id, case_id, actor_id, actor_role, decision, object_digest,
+                     review_round)
+                 VALUES (gen_random_uuid(), $1, $2, $3, 'curator', 'approve', 'sha256:artifact',
+                         1)",
+                &[&tenant, &case, &actor.to_string()],
+            )
+            .await
+            .expect("approval");
+    }
+
+    let row = client
+        .query_one(
+            "SELECT record_id, created FROM public_intel.publish_from_case($1, $2, 'admin:test')",
+            &[&case, &tenant],
+        )
+        .await
+        .expect("publication must succeed");
+    let record_id: Uuid = row.get("record_id");
+    let created: bool = row.get("created");
+    assert!(created, "the first call must create the record");
+
+    // The record is live and carries no identity of the case's tenant.
+    let public = db_public_record(&record_id).await;
+    assert!(public.is_some(), "the published record must be readable");
+    assert!(
+        public.unwrap().product.starts_with("case "),
+        "the product field must be the case label, since research_case has no subject"
+    );
+
+    // Publishing again returns the same record and reports that nothing was created.
+    let again = client
+        .query_one(
+            "SELECT record_id, created FROM public_intel.publish_from_case($1, $2, 'admin:test')",
+            &[&case, &tenant],
+        )
+        .await
+        .expect("second call must not raise");
+    let same: Uuid = again.get("record_id");
+    let created_again: bool = again.get("created");
+    assert_eq!(same, record_id, "the same record must come back");
+    assert!(!created_again, "the second call creates nothing");
+}
+
+/// Read a record through the public query path, as the service does.
+async fn db_public_record(id: &Uuid) -> Option<intelligence_api::intelligence::PublicRecord> {
+    let url = std::env::var("MB_OWNER_DATABASE_URL").ok()?;
+    let database = intelligence_api::db::Database::connect(&url, 2).ok()?;
+    database.public_record(*id).await.ok().flatten()
+}

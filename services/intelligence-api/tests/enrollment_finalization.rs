@@ -466,8 +466,8 @@ async fn a_lost_race_leaves_the_invitation_usable() {
             "INSERT INTO tenant_data.device
                 (id, tenant_id, public_key_fingerprint, client_version, certificate_fingerprint,
                  status, public_key)
-             VALUES (gen_random_uuid(), $1, 'pk-winner', '0.1.0', $2, 'active', 'pk-winner')",
-            &[&winner, &shared],
+             VALUES (gen_random_uuid(), $1, $3, '0.1.0', $2, 'active', $3)",
+            &[&winner, &shared, &format!("pk-{winner}")],
         )
         .await
         .expect("winner device");
