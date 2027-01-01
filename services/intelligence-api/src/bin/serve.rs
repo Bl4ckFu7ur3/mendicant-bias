@@ -40,6 +40,20 @@ const CONNECTION_LIFETIME: Duration = Duration::from_secs(15 * 60);
 /// already-authorized request can keep running after a revocation.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long an anonymous peer may take to finish the TLS handshake.
+///
+/// The mTLS path relies on the connection lifetime to bound this; on a public port a peer can
+/// open a socket and send nothing, which costs a task and a file descriptor until the OS gives
+/// up. Ten seconds is generous for a handshake and short enough to bound a flood.
+const PUBLIC_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Maximum number of anonymous connections served at the same time.
+///
+/// Without it the listener accepts until the process runs out of descriptors - the one
+/// resource an anonymous caller can exhaust on purpose. Above this number a peer waits, and
+/// because of the handshake timeout the queue drains instead of filling.
+const PUBLIC_MAX_CONNECTIONS: usize = 256;
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let database_url =
@@ -139,28 +153,54 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some((address, public_acceptor)) = feed_acceptor {
         let feed_app = intelligence_api::public::public_router(state.clone());
         let listener = TcpListener::bind(address).await?;
-        eprintln!("public feed on https://{address} (no client certificate)");
+        eprintln!(
+            "public feed on https://{address} (no client certificate, max {PUBLIC_MAX_CONNECTIONS} \
+             concurrent, {PUBLIC_HANDSHAKE_TIMEOUT:?} handshake timeout)"
+        );
+        // The one resource an anonymous caller can exhaust on purpose.
+        let permits = Arc::new(tokio::sync::Semaphore::new(PUBLIC_MAX_CONNECTIONS));
         tokio::spawn(async move {
             loop {
                 let Ok((stream, peer)) = listener.accept().await else {
                     continue;
                 };
+                let Ok(permit) = permits.clone().acquire_owned().await else {
+                    // The semaphore is closed; the listener is shutting down.
+                    return;
+                };
                 let acceptor = public_acceptor.clone();
                 let app = feed_app.clone();
                 tokio::spawn(async move {
-                    let Ok(tls_stream) = acceptor.accept(stream).await else {
+                    let _permit = permit;
+
+                    // A handshake that does not finish in time is closed. Without this a peer
+                    // can hold a slot by sending half a hello forever.
+                    let tls_stream = match tokio::time::timeout(
+                        PUBLIC_HANDSHAKE_TIMEOUT,
+                        acceptor.accept(stream),
+                    )
+                    .await
+                    {
+                        Ok(Ok(stream)) => stream,
                         // An anonymous handshake failing is normal traffic, not an event.
-                        return;
+                        _ => return,
                     };
+
                     let io = hyper_util::rt::TokioIo::new(tls_stream);
                     let service = hyper_util::service::TowerToHyperService::new(
                         app.layer(axum::Extension(public::PeerAddress(peer.ip().to_string()))),
                     );
-                    let _ = hyper_util::server::conn::auto::Builder::new(
+                    // The builder is a temporary; binding it first keeps the connection
+                    // borrow alive for the timeout below.
+                    let builder = hyper_util::server::conn::auto::Builder::new(
                         hyper_util::rt::TokioExecutor::new(),
-                    )
-                    .serve_connection(io, service)
-                    .await;
+                    );
+                    let connection = builder.serve_connection(io, service);
+
+                    // Same two bounds the mTLS path has: a request may not run forever, and a
+                    // connection is closed after fifteen minutes. A keep-alive connection held
+                    // open by an anonymous peer is cheap for them and costs a slot here.
+                    let _ = tokio::time::timeout(CONNECTION_LIFETIME, connection).await;
                 });
             }
         });
