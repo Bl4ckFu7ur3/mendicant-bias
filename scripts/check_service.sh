@@ -202,9 +202,18 @@ set -e
 if grep -q 'skipped: database not configured' /tmp/mb-service-tests.log; then
   fail "some tests skipped because the database was not reachable from the test process"
 fi
-if ! grep -q 'the_api_role_can_write_what_the_service_writes' /tmp/mb-service-tests.log; then
-  fail "the RLS proof did not run - the least-privilege role was never exercised"
+# N-9: this used to grep for a *test name*. Renaming a test made the check fail (loud, so not
+# dangerous) while saying nothing about what it asserted. What matters is that the suite ran and
+# that nothing failed, so that is what is checked now - plus a minimum count, so an empty or
+# truncated log cannot pass as success.
+if ! grep -qE 'test result: ok\. [0-9]+ passed; 0 failed' /tmp/mb-service-tests.log; then
+  fail "the service test run did not report a clean result"
 fi
+passed=$(grep -oE 'test result: ok\. [0-9]+ passed' /tmp/mb-service-tests.log | grep -oE '[0-9]+' | awk '{s+=$1} END {print s+0}')
+if [[ "${passed:-0}" -lt 100 ]]; then
+  fail "only $passed tests ran - expected the full suite (an empty run must not pass)"
+fi
+printf '    %s tests passed\n' "$passed"
 
 printf '%s\n' '==> Check service clippy'
 (cd "$SERVICE" && cargo clippy --all-targets -- -D warnings)

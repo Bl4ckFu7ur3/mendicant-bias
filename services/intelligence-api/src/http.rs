@@ -214,7 +214,30 @@ pub fn feed_router(state: Arc<AppState>) -> Router {
             "/v1/intelligence/records/{record_id}",
             axum::routing::get(crate::intelligence::get),
         )
+        // N-7: the feed routes on the mutual-TLS listener had no limiter at all - only the public
+        // one did. Same budget, different key: here the certificate identifies the caller.
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            rate_limit_feed,
+        ))
         .with_state(state)
+}
+
+/// Throttle the feed on the mTLS listener, per certificate.
+async fn rate_limit_feed(
+    axum::extract::State(state): axum::extract::State<Arc<AppState>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let key = request
+        .extensions()
+        .get::<ClientFingerprint>()
+        .map(|fingerprint| format!("feed-tls:{}", fingerprint.0))
+        .unwrap_or_else(|| "feed-tls:anonymous".to_string());
+    match state.limits.feed.check(&key) {
+        crate::ratelimit::Decision::Allowed => next.run(request).await,
+        crate::ratelimit::Decision::Denied { retry_after } => too_many_requests(retry_after),
+    }
 }
 
 /// Admin router: operator endpoints, resolved through the admin certificate table.
@@ -436,6 +459,16 @@ async fn require_device_identity(
     else {
         return Problem::missing_certificate().into_response();
     };
+
+    // N-1: the throttle belongs *before* the lookup, not after it. Until now a flood cost one
+    // database round trip per request before the limiter in the handler ever ran, which made the
+    // limiter a rate limiter for work already done. The fingerprint is available here - it comes
+    // from the TLS handshake - so the budget can be spent before anything is queried.
+    if let crate::ratelimit::Decision::Denied { retry_after } =
+        state.limits.intake.check(&format!("ident:{fingerprint}"))
+    {
+        return too_many_requests(retry_after);
+    }
 
     state
         .identity_lookups
