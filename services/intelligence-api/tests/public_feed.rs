@@ -180,3 +180,63 @@ async fn publication_without_two_curators_is_refused() {
         "a case that is not published must not reach the feed"
     );
 }
+
+/// One case may produce exactly one public record - enforced by a unique index, not by a
+/// preceding SELECT.
+///
+/// Review finding N-2: `publish_from_case` checked "does a record exist" and inserted in two
+/// statements, so two callers between the check and the insert both published. A check without
+/// a constraint is not a guarantee.
+///
+/// The test is deterministic rather than a race: it asserts the constraint directly, which is
+/// the thing that makes the race impossible.
+#[tokio::test]
+async fn a_case_can_only_be_published_once() {
+    let Some(db) = connect().await else {
+        return eprintln!("skipped: no database");
+    };
+    let client = db.pool().get().await.expect("connection");
+
+    let case_id = Uuid::new_v4();
+
+    // First publication succeeds.
+    let first: u64 = client
+        .execute(
+            "INSERT INTO public_intel.intelligence_record
+                (id, schema_version, kind, product, version_scope, provenance, confidence,
+                 valid_from, review_state, published_at, source_case_id)
+             VALUES (gen_random_uuid(), '1.0', 'case_publication', 'widget', 'current',
+                     '{}'::jsonb, 0.5, now(), 'approved', now(), $1)",
+            &[&case_id],
+        )
+        .await
+        .expect("first publication");
+    assert_eq!(first, 1);
+
+    // The second one is refused by the database, before any check in the function runs.
+    let second = client
+        .execute(
+            "INSERT INTO public_intel.intelligence_record
+                (id, schema_version, kind, product, version_scope, provenance, confidence,
+                 valid_from, review_state, published_at, source_case_id)
+             VALUES (gen_random_uuid(), '1.0', 'case_publication', 'widget', 'current',
+                     '{}'::jsonb, 0.5, now(), 'approved', now(), $1)",
+            &[&case_id],
+        )
+        .await;
+    assert!(
+        second.is_err(),
+        "a second publication of the same case must be refused by the unique index"
+    );
+
+    // And exactly one record exists for the case.
+    let count: i64 = client
+        .query_one(
+            "SELECT count(*) FROM public_intel.intelligence_record WHERE source_case_id = $1",
+            &[&case_id],
+        )
+        .await
+        .expect("count")
+        .get(0);
+    assert_eq!(count, 1, "exactly one public record per case");
+}
