@@ -159,8 +159,15 @@ async fn one_curator_is_not_enough_two_distinct_are() {
         .await
         .expect("second approval");
     assert_eq!(again.len(), 2, "both rows are recorded");
-    // but only one distinct approver
-    let distinct: std::collections::HashSet<_> = again.iter().map(|a| &a.actor_id).collect();
+    // But only one distinct *person*: two certificates, one human.
+    //
+    // This assertion used to compare `actor_id` - certificate fingerprints - and passed only
+    // because both approvals happened to carry the same id. The rule is about people, so the test
+    // has to be too, otherwise it proves nothing about the rule it names.
+    let distinct: std::collections::HashSet<_> = again
+        .iter()
+        .map(|a| a.actor_person.expect("the approval must name a person"))
+        .collect();
     assert_eq!(distinct.len(), 1, "one person, two rows");
 
     // a second, different curator satisfies it
@@ -175,7 +182,10 @@ async fn one_curator_is_not_enough_two_distinct_are() {
         )
         .await
         .expect("third approval");
-    let distinct: std::collections::HashSet<_> = third.iter().map(|a| &a.actor_id).collect();
+    let distinct: std::collections::HashSet<_> = third
+        .iter()
+        .map(|a| a.actor_person.expect("the approval must name a person"))
+        .collect();
     assert_eq!(distinct.len(), 2, "two distinct curators in round 1");
 }
 

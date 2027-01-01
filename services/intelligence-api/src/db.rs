@@ -515,7 +515,8 @@ impl Database {
 
         let approvals: Vec<crate::research::ApprovalRecord> = transaction
             .query(
-                "SELECT actor_id, actor_role, decision, object_digest, review_round, occurred_at
+                "SELECT actor_id, actor_role, decision, object_digest, review_round, occurred_at,
+                        actor_person
                    FROM audit.case_approval
                   WHERE case_id = $1
                   ORDER BY occurred_at",
@@ -526,6 +527,7 @@ impl Database {
             .map(|row| crate::research::ApprovalRecord {
                 actor_id: row.get("actor_id"),
                 actor_role: row.get("actor_role"),
+                actor_person: row.get("actor_person"),
                 decision: row.get("decision"),
                 object_digest: row.get("object_digest"),
                 review_round: row.get("review_round"),
@@ -534,6 +536,7 @@ impl Database {
             .collect();
 
         let round: i32 = row.get("review_round");
+
         transaction.commit().await?;
         Ok(Some(crate::research::CaseDetail {
             id: row.get("id"),
@@ -655,7 +658,8 @@ impl Database {
 
         let records: Vec<crate::research::ApprovalRecord> = transaction
             .query(
-                "SELECT actor_id, actor_role, decision, object_digest, review_round, occurred_at
+                "SELECT actor_id, actor_role, decision, object_digest, review_round, occurred_at,
+                        actor_person
                    FROM audit.case_approval
                   WHERE case_id = $1 AND review_round = $2
                   ORDER BY occurred_at",
@@ -666,6 +670,7 @@ impl Database {
             .map(|row| crate::research::ApprovalRecord {
                 actor_id: row.get("actor_id"),
                 actor_role: row.get("actor_role"),
+                actor_person: row.get("actor_person"),
                 decision: row.get("decision"),
                 object_digest: row.get("object_digest"),
                 review_round: row.get("review_round"),
@@ -674,6 +679,8 @@ impl Database {
             .collect();
 
         transaction.commit().await?;
+        // Every row is returned, including two approvals by the same person: the record shows
+        // what happened. Counting people is `workflow::decide`, which is where the rule lives.
         Ok((round, records))
     }
 
