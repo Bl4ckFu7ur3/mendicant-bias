@@ -137,11 +137,13 @@ jobs:
         with:
           workspaces: ". -> target\nservices/intelligence-api -> target"
 
-      # Both binaries, release profile - the script insists on them and refuses to run otherwise.
+      # Every binary the script drives: the agent, the server and the migrator. The first CI run of
+      # this job failed with 'migrate: No such file or directory' because I had built only the
+      # first two - the script needs all three, and the failure is exactly why the job belongs here.
       - name: build the binaries the test drives
         run: |
           cargo build --release -p mendicant-agent
-          cargo build --release --manifest-path services/intelligence-api/Cargo.toml --bin serve
+          cargo build --release --manifest-path services/intelligence-api/Cargo.toml --bins
 
       - name: check the tools the script needs
         run: |
