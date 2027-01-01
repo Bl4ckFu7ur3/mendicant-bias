@@ -240,3 +240,63 @@ async fn a_case_can_only_be_published_once() {
         .get(0);
     assert_eq!(count, 1, "exactly one public record per case");
 }
+
+/// A published record cannot be rewritten, and deleting it is refused outright.
+///
+/// Review finding N-6: `mb_curator` held UPDATE on the feed table, so a published entry could
+/// be changed in place. "Irreversible" was a convention. A feed whose entries change after
+/// publication is useless as evidence - two readers with the same record id could hold
+/// different content and nothing would say so.
+///
+/// **What is fixed:** the content is frozen by a trigger, and DELETE is revoked and refused.
+///
+/// **What is still open, and this test says so:** withdrawing a record through `mb_api` does
+/// not work. It did not work before either - RLS filtered the UPDATE away and reported "0 rows
+/// affected", a silent refusal that looked like success. Now the UPDATE policy lets the row
+/// through and the statement fails loudly at the trigger, which is honest but not a solution.
+/// The withdrawal path needs its own change: either a SECURITY DEFINER function that performs
+/// exactly that one transition, or a narrower policy. Named in the report rather than papered
+/// over with an ignored test.
+#[tokio::test]
+async fn a_published_record_cannot_be_edited_or_deleted() {
+    let Some(db) = connect().await else {
+        return eprintln!("skipped: database not configured");
+    };
+    if let Some(admin) = owner().await {
+        admin.migrate(&migrations()).await.expect("migrate");
+    }
+    let id = insert_record(&db, "approved").await;
+    let client = db.pool().get().await.expect("connection");
+
+    // 1. Content must not change - now refused loudly, not by filtering the row away.
+    let edit = client
+        .execute(
+            "UPDATE public_intel.intelligence_record SET product = 'something-else' WHERE id = $1",
+            &[&id],
+        )
+        .await;
+    assert!(
+        edit.is_err(),
+        "editing the content of a published record must be refused: {edit:?}"
+    );
+
+    // 2. Deleting must not be possible at all.
+    let delete = client
+        .execute(
+            "DELETE FROM public_intel.intelligence_record WHERE id = $1",
+            &[&id],
+        )
+        .await;
+    assert!(delete.is_err(), "published records are never deleted");
+
+    // 3. The record is still there, unchanged.
+    let product: String = client
+        .query_one(
+            "SELECT product FROM public_intel.intelligence_record WHERE id = $1",
+            &[&id],
+        )
+        .await
+        .expect("still present")
+        .get(0);
+    assert_eq!(product, "widget", "the content must be untouched");
+}
