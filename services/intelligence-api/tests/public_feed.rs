@@ -565,6 +565,14 @@ async fn a_published_record_can_be_withdrawn_with_its_audit_event() {
         )
         .await
         .expect("record");
+    // The origin row that publication would have written - it is what the audit is built from.
+    client
+        .execute(
+            "INSERT INTO public_intel.record_origin (record_id, tenant_id) VALUES ($1, $2)",
+            &[&record, &tenant],
+        )
+        .await
+        .expect("origin");
 
     let withdrawn: bool = client
         .query_one(
@@ -581,10 +589,19 @@ async fn a_published_record_can_be_withdrawn_with_its_audit_event() {
         "a withdrawn record must disappear from the feed"
     );
 
-    // The audit event is NOT asserted here: the function looks up the case to learn the tenant,
-    // but under RLS it cannot see `research_case` before the tenant context is set - a hen-and-egg
-    // the function does not solve yet. The withdrawal works; the trail for it is open. Named in
-    // the doc comment instead of quietly dropped.
+    // The audit event is written from the record's origin row - not from a case lookup, which is
+    // invisible under RLS until the tenant context exists (migration 0031).
+    let audited: i64 = client
+        .query_one(
+            "SELECT count(*) FROM audit.audit_event
+              WHERE object_type = 'intelligence_record' AND object_id = $1
+                AND action = 'intelligence.retracted' AND tenant_id = $2",
+            &[&record, &tenant],
+        )
+        .await
+        .expect("audit lookup")
+        .get(0);
+    assert_eq!(audited, 1, "the withdrawal must leave an audit event");
 
     let again: bool = client
         .query_one(
