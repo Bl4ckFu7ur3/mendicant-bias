@@ -1,4 +1,4 @@
-# Phase 3 — Mendicant Bias Intelligence Network (Architektur)
+# Phase 3 — MESHWARDEN Intelligence Network (Architektur)
 
 **Status:** Spezifikation. Kein Produktivcode, keine Datenbank, kein Dienst
 implementiert. Grundlage: `docs/MASTER_PLAN.md` Abschnitte 4–9,

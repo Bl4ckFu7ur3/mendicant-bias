@@ -1,6 +1,6 @@
 openapi: 3.1.2
 info:
-  title: Mendicant Bias Intelligence API
+  title: MESHWARDEN Intelligence API
   version: 0.1.0-alpha
   description: >-
     Draft contract for Slice C (device enrollment, incident intake, research workflow)

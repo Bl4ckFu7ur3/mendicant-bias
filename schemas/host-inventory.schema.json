@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:mendicant-bias:schema:host-inventory:0.1.0",
-  "title": "Mendicant Bias Host Inventory",
+  "title": "MESHWARDEN Host Inventory",
   "description": "Minimal, local-only host and installed package inventory emitted by the Linux agent.",
   "type": "object",
   "additionalProperties": false,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate Mendicant Bias schemas and synthetic fixtures."""
+"""Validate MESHWARDEN schemas and synthetic fixtures."""
 
 from __future__ import annotations
 

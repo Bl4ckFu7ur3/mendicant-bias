@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a reproducible defect in Mendicant Bias.
+description: Report a reproducible defect in MESHWARDEN.
 labels: [bug]
 body:
   - type: textarea

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Bl4ckFu7ur3/mendicant-bias/schemas/vuln-report.schema.json",
-  "title": "Mendicant Bias vulnerability check report",
+  "title": "MESHWARDEN vulnerability check report",
   "description": "Result of matching a local package inventory against OSV advisories and CISA KEV. Pre-alpha format, version 1.0.0.",
   "type": "object",
   "additionalProperties": false,

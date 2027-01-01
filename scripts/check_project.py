@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Configuration and documentation checks for the Mendicant Bias repository.
+"""Configuration and documentation checks for the MESHWARDEN repository.
 
 Verifies, without network access:
 
