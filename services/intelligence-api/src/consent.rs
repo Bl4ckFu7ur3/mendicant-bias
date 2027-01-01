@@ -130,11 +130,41 @@ pub async fn set_device_consent(
         .await
     {
         Ok(state_row) => (StatusCode::OK, Json(state_row)).into_response(),
-        Err(Error::Database(_)) => {
-            // A foreign device, an unknown category or a failing function end up
-            // here. The caller learns nothing about which.
+        Err(Error::Database(detail)) => {
+            // The database raises distinguishable messages for distinguishable reasons. The
+            // operator needs to know whether a version is unpublished or a device is foreign -
+            // the previous version answered "409 consent could not be set" for both, which sent
+            // whoever hit it looking in the wrong place. Only our own known messages are passed
+            // on; anything else stays a generic refusal so a driver error cannot leak.
+            let known = [
+                (
+                    "is not published",
+                    "consent-version-unpublished",
+                    "That consent version has no published text. Publish it first.",
+                ),
+                (
+                    "must increase",
+                    "consent-version-not-advancing",
+                    "The consent version must be higher than the current one.",
+                ),
+                (
+                    "does not belong to this tenant",
+                    "consent-device-foreign",
+                    "The device does not belong to this tenant.",
+                ),
+                (
+                    "unknown consent category",
+                    "consent-category-unknown",
+                    "That consent category does not exist.",
+                ),
+            ];
+            for (needle, code, message) in known {
+                if detail.contains(needle) {
+                    return Problem::new(code, message, 409).into_response();
+                }
+            }
             Problem::new("consent-rejected", "Consent could not be set", 409)
-                .with_detail("The device does not belong to this tenant, or the write was refused.")
+                .with_detail("The write was refused.")
                 .into_response()
         }
         Err(error) => Problem::from(error).into_response(),

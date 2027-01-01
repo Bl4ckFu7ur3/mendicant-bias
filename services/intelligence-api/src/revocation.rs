@@ -40,6 +40,8 @@ pub struct RevocationList {
     source: PathBuf,
     /// When the list was last read from disk, used to skip untouched files.
     loaded_at: SystemTime,
+    /// The file size at that moment: mtime can be preserved by `cp -p`, size rarely is.
+    loaded_size: u64,
 }
 
 impl RevocationList {
@@ -137,6 +139,7 @@ impl RevocationList {
             next_update,
             source: source.into(),
             loaded_at: SystemTime::now(),
+            loaded_size: 0,
         })
     }
 
@@ -160,7 +163,12 @@ impl RevocationList {
         let Ok(modified) = metadata.modified() else {
             return Ok(false);
         };
-        if modified <= self.loaded_at {
+        // N-4: mtime alone is not enough. `cp -p`, `rsync -t` and image rebuilds preserve it, so a
+        // fresh list carrying old timestamps was skipped and the previous (possibly outdated)
+        // list stayed in force - silently, which is the worst property a revocation mechanism can
+        // have. The length is checked as a cheap second signal.
+        let size = metadata.len();
+        if modified <= self.loaded_at && size == self.loaded_size {
             return Ok(false);
         }
         let bytes = std::fs::read(&self.source)
@@ -170,6 +178,7 @@ impl RevocationList {
         self.this_update = fresh.this_update;
         self.next_update = fresh.next_update;
         self.loaded_at = modified;
+        self.loaded_size = size;
         Ok(true)
     }
 
@@ -189,6 +198,9 @@ impl RevocationList {
         self.this_update = fresh.this_update;
         self.next_update = fresh.next_update;
         self.loaded_at = modified;
+        self.loaded_size = std::fs::metadata(&self.source)
+            .map(|m| m.len())
+            .unwrap_or(0);
         Ok(true)
     }
 

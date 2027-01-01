@@ -61,7 +61,9 @@ pub struct ListQuery {
     /// Cursor from a previous response. A non-numeric cursor is a client error, not a
     /// silent restart from the beginning - that would hide records without saying so.
     pub cursor: Option<String>,
-    pub limit: Option<i32>,
+    /// Parsed by hand: axum's own rejection would answer with plain text instead of
+    /// problem+json, and the contract says every error is a problem document.
+    pub limit: Option<String>,
 }
 
 fn parse_cursor(raw: Option<&str>) -> Result<i64, Problem> {
@@ -81,7 +83,18 @@ pub async fn list(State(state): State<Arc<AppState>>, Query(query): Query<ListQu
         Err(problem) => return problem.into_response(),
     };
 
-    let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
+    let limit = match query.limit.as_deref() {
+        None => DEFAULT_LIMIT,
+        Some(raw) => match raw.trim().parse::<i32>() {
+            Ok(value) => value.clamp(1, MAX_LIMIT),
+            Err(_) => {
+                return Problem::bad_request(format!(
+                    "limit must be a number between 1 and {MAX_LIMIT}"
+                ))
+                .into_response()
+            }
+        },
+    };
 
     // One extra row tells us whether there is a next page without a second query and
     // without a count over a public table.
