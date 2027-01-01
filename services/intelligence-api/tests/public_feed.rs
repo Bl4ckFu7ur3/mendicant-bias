@@ -28,8 +28,13 @@ fn migrations() -> std::path::PathBuf {
 /// Insert a record directly, so the visibility rules can be tested without building a whole
 /// research case first.
 async fn insert_record(db: &Database, state: &str) -> Uuid {
+    // Writes as the owner, deliberately: since 0033 no service role may insert into the feed, so
+    // the only way to arrange a row is the owner. The test is about what the *feed* shows, not
+    // about who may write - and a fixture that used the API role's write grant was hiding the
+    // fact that the grant existed (review finding HIGH-2).
+    let owner = owner().await.expect("owner connection");
     let id = Uuid::new_v4();
-    let client = db.pool().get().await.expect("connection");
+    let client = owner.pool().get().await.expect("connection");
     client
         .execute(
             "INSERT INTO public_intel.intelligence_record
