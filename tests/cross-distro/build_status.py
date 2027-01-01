@@ -52,7 +52,7 @@ def parse_index(path: str) -> tuple[list[tuple[str, str, str, str, str]], int]:
                 fields["Version"],
                 fields["Architecture"],
                 fields.get("Section", ""),
-                fields.get("Maintainer", "Mendicant Bias test <test@example.invalid>"),
+                fields.get("Maintainer", "MESHWARDEN test <test@example.invalid>"),
             )
         )
     return entries, duplicates

@@ -1,6 +1,6 @@
 # Release status
 
-**Project:** Mendicant Bias  
+**Project:** MESHWARDEN  
 **Development state:** pre-alpha  
 **Current milestone:** Phase 1 — Linux read-only inventory  
 **Current package version:** `mendicant-agent 0.1.0` (development version, not a stable release)
@@ -29,4 +29,4 @@
 
 The source tree is published as a public repository on branch `main`. No release tag and no release binary exist; the repository is a pre-alpha scaffold and must not be described as production-ready.
 
-The name “Mendicant Bias” remains a working name pending trademark/naming review. The repository must not be presented as affiliated with Halo or Microsoft.
+The name “MESHWARDEN” remains a working name pending trademark/naming review. The repository must not be presented as affiliated with Halo or Microsoft.

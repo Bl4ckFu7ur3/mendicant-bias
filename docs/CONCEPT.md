@@ -1,4 +1,4 @@
-# Mendicant Bias — Project Concept
+# MESHWARDEN — Project Concept
 
 **Document status:** Draft 0.1
 **Product category:** Defensive security intelligence and validation network
@@ -8,9 +8,9 @@
 
 ## 1. Executive summary
 
-Mendicant Bias is a community-driven network intended to shorten the distance between a newly published security advisory and a trustworthy defensive response on affected systems.
+MESHWARDEN is a community-driven network intended to shorten the distance between a newly published security advisory and a trustworthy defensive response on affected systems.
 
-Today, defenders often have to combine vulnerability feeds, asset inventories, vendor advisories, detection rules, configuration guidance, test environments, and human expertise by hand. Existing tools cover important parts of this workflow. Mendicant Bias proposes a connective layer: local endpoint agents determine what is relevant; shared services normalize and distribute evidence; specialist human and AI-assisted contributors analyse findings; and isolated validation workers test defensive recommendations before they are trusted.
+Today, defenders often have to combine vulnerability feeds, asset inventories, vendor advisories, detection rules, configuration guidance, test environments, and human expertise by hand. Existing tools cover important parts of this workflow. MESHWARDEN proposes a connective layer: local endpoint agents determine what is relevant; shared services normalize and distribute evidence; specialist human and AI-assisted contributors analyse findings; and isolated validation workers test defensive recommendations before they are trusted.
 
 The system is **hybrid**. The endpoint remains the authority for local facts and local actions. Shared services coordinate identities, intelligence records, review, and distribution. Independent organizations and volunteers can contribute knowledge or opt-in compute without receiving unrestricted access to other participants' endpoints.
 
@@ -252,7 +252,7 @@ These are proposals, not irreversible commitments:
 
 ## 13. Relationship to existing projects
 
-Mendicant Bias should integrate rather than rebuild everything:
+MESHWARDEN should integrate rather than rebuild everything:
 
 - **Wazuh** already provides endpoint agents, inventory, and vulnerability detection across platforms. It is a useful integration and comparison point.
 - **OSV** provides structured package/version vulnerability information and an API well suited to software dependency matching.

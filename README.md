@@ -1,8 +1,8 @@
-# Mendicant Bias
+# MESHWARDEN
 
 **A community-driven defensive cyber intelligence and validation network.**
 
-Mendicant Bias is an open-source project exploring how endpoint agents, shared security knowledge, and isolated validation workers can help defenders identify relevant threats and evaluate mitigations faster—without surrendering control of their systems.
+MESHWARDEN is an open-source project exploring how endpoint agents, shared security knowledge, and isolated validation workers can help defenders identify relevant threats and evaluate mitigations faster—without surrendering control of their systems.
 
 > **Status: pre-alpha / early scaffold.** This repository is not production-ready and must not be used as an endpoint protection product. The current Linux agent is a tiny read-only demonstration; it does not detect malware, apply patches, or communicate with a server.
 
@@ -10,14 +10,14 @@ Mendicant Bias is an open-source project exploring how endpoint agents, shared s
 
 | Decision | Selection |
 |---|---|
-| Project name | Mendicant Bias |
+| Project name | MESHWARDEN |
 | Architecture | Hybrid: local-first agents + coordinated shared services + federated contributors |
 | First platform | Linux |
 | License | Apache-2.0 |
 
 ## What the project is—and is not
 
-Mendicant Bias aims to:
+MESHWARDEN aims to:
 
 - correlate public vulnerability information with software actually present on an enrolled Linux device;
 - publish structured, evidence-backed defensive findings;
@@ -82,7 +82,7 @@ Apache License 2.0. See [LICENSE](LICENSE).
 
 ## Naming note
 
-“Mendicant Bias” is also the name of a fictional AI in the *Halo* universe. This repository uses it as the project's working name at the owner's direction; it is not affiliated with or endorsed by Microsoft, Xbox, or the Halo franchise. A trademark and naming review should be completed before commercial branding, product marketing, or a public hosted service is launched.
+“MESHWARDEN” is also the name of a fictional AI in the *Halo* universe. This repository uses it as the project's working name at the owner's direction; it is not affiliated with or endorsed by Microsoft, Xbox, or the Halo franchise. A trademark and naming review should be completed before commercial branding, product marketing, or a public hosted service is launched.
 
 ### Inventory options
 

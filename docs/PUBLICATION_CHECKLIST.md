@@ -18,7 +18,7 @@
 
 ## Before creating the public repository
 
-- [ ] Complete trademark/naming review for “Mendicant Bias” and decide whether to retain it as the public brand or keep it as an internal codename.
+- [ ] Complete trademark/naming review for “MESHWARDEN” and decide whether to retain it as the public brand or keep it as an internal codename.
 - [ ] Choose the GitHub owner (personal account or organization) and confirm repository slug availability.
 - [ ] Add at least two maintainers or define a recovery/ownership plan.
 - [ ] Set repository visibility to Public only after reviewing all contents and metadata.

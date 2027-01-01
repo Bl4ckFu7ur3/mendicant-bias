@@ -1,4 +1,4 @@
-# Mendicant Bias — Phase 2 Entscheidungsprotokoll
+# MESHWARDEN — Phase 2 Entscheidungsprotokoll
 
 **Status:** Vorschlag zur Umsetzung, abgeleitet aus dem Audit vom 2026-12-30 und der aktuellen OSV-/CISA-Dokumentation.
 
@@ -94,7 +94,7 @@ Requests erhalten einen aussagekräftigen `User-Agent`; Paketdaten und vollstän
 
 **Entscheidung:** Keine selbst entwickelte Signatur-Infrastruktur in Phase 2.
 
-Phase 2 dokumentiert Herkunft, Version, Abrufzeit, Quell-IDs und Hashes für Reproduzierbarkeit und Integritätsprüfung. Signierte, vom Mendicant-Bias-Team freigegebene Protection Bundles werden in einer späteren Phase umgesetzt, wenn Identitäten, Rollen, Review-Freigaben und Schlüsselverwahrung separat entworfen und auditiert sind.
+Phase 2 dokumentiert Herkunft, Version, Abrufzeit, Quell-IDs und Hashes für Reproduzierbarkeit und Integritätsprüfung. Signierte, vom MESHWARDEN-Team freigegebene Protection Bundles werden in einer späteren Phase umgesetzt, wenn Identitäten, Rollen, Review-Freigaben und Schlüsselverwahrung separat entworfen und auditiert sind.
 
 ## Offene Voraussetzungen vor Freigabe
 

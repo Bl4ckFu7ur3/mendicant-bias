@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.82"
 license = "Apache-2.0"
 publish = false
-description = "Read-only Linux host inventory and advisory matching agent for Mendicant Bias"
+description = "Read-only Linux host inventory and advisory matching agent for MESHWARDEN"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

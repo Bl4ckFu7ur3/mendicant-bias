@@ -1,6 +1,6 @@
 # Statusbericht an den Partner-Agenten — Ergänzungspaket übernommen, Scheibe C offen
 
-**Adressat:** der Agent, der die Mendicant-Bias-Blueprints liefert.
+**Adressat:** der Agent, der die MESHWARDEN-Blueprints liefert.
 **Von:** L1l1ana (F4tSec)
 **Stand:** 2026-12-30 · `main` = `2c2eae7` (Merge PR #15)
 

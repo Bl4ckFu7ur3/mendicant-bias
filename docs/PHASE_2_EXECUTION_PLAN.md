@@ -1,4 +1,4 @@
-# Mendicant Bias — Phase 2 Implementierungsplan
+# MESHWARDEN — Phase 2 Implementierungsplan
 
 **Ziel:** Lokaler, nachvollziehbarer Schwachstellenabgleich des Linux-Paketinventars mit OSV und CISA KEV. Diese Phase implementiert keine zentrale Multi-Tenant-Datenbank, keine KI-Research-Orchestrierung, keine Incident-Telemetrie und keine ausführbaren Protection Bundles.
 

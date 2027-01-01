@@ -1,4 +1,4 @@
-# Roadmap — Mendicant Bias
+# Roadmap — MESHWARDEN
 
 The roadmap is milestone-based. Dates should be committed only after maintainers and available engineering capacity are known.
 

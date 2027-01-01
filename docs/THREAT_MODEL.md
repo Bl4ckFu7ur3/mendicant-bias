@@ -1,4 +1,4 @@
-# Threat Model — Mendicant Bias
+# Threat Model — MESHWARDEN
 
 ## Security objectives
 

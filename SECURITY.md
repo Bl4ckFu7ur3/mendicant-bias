@@ -2,7 +2,7 @@
 
 ## Project status
 
-Mendicant Bias is an early scaffold and is not production-ready. Do not rely on it as your sole security control.
+MESHWARDEN is an early scaffold and is not production-ready. Do not rely on it as your sole security control.
 
 ## Reporting a vulnerability
 

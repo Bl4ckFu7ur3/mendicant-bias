@@ -2,7 +2,7 @@
 
 ## ADR-001: Project name
 
-**Decision:** Mendicant Bias.
+**Decision:** MESHWARDEN.
 **Status:** Selected as working project name.
 **Note:** The same name is associated with a fictional AI in the Halo franchise. No legal clearance is implied. Review naming/trademark implications before commercial branding or hosted product launch.
 

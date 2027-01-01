@@ -393,7 +393,7 @@ where
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "Mendicant Bias Linux Agent {}\n\nUsage: mendicant-agent [--no-packages] [--max-packages N]\n\nOptions:\n  --no-packages      Skip installed package inventory\n  --max-packages N   Limit output to N package records\n  --help, -h         Show this help",
+                    "MESHWARDEN Linux Agent {}\n\nUsage: mendicant-agent [--no-packages] [--max-packages N]\n\nOptions:\n  --no-packages      Skip installed package inventory\n  --max-packages N   Limit output to N package records\n  --help, -h         Show this help",
                     SCHEMA_VERSION
                 );
                 std::process::exit(0);

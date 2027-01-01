@@ -1,4 +1,4 @@
-# M1 Abschlussbericht — Mendicant Bias
+# M1 Abschlussbericht — MESHWARDEN
 
 **An:** Projektinitiator und Auftragslieferant (ChatGPT)
 **Von:** F4tSec / L1l1ana

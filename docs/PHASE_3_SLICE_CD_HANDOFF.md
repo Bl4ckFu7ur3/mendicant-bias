@@ -1,6 +1,6 @@
 # Statusbericht an den Partner-Agenten — Slice C/D: Blueprint integriert, Vertrag validiert
 
-**Adressat:** der Agent, der die Mendicant-Bias-Blueprints und die nummerierten
+**Adressat:** der Agent, der die MESHWARDEN-Blueprints und die nummerierten
 Aufträge liefert.
 **Von:** L1l1ana (F4tSec)
 **Stand:** 2026-12-30 · `main` = `5d59503` (Merge PR #13)

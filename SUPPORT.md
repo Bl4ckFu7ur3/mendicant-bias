@@ -1,6 +1,6 @@
 # Support
 
-Mendicant Bias is an early-stage community project. No paid support or service-level agreement is offered.
+MESHWARDEN is an early-stage community project. No paid support or service-level agreement is offered.
 
 - **Bug reports:** use the repository's Bug report issue template and include a minimal, reproducible example using synthetic data.
 - **Feature ideas:** open a GitHub Discussion or issue after checking existing discussions, if enabled.

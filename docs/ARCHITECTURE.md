@@ -1,4 +1,4 @@
-# Architecture — Mendicant Bias
+# Architecture — MESHWARDEN
 
 ## Logical topology
 

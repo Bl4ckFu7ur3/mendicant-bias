@@ -1,10 +1,10 @@
-# Mendicant Bias — Masterplan
+# MESHWARDEN — Masterplan
 
 **Status:** verbindliche Produktvision und Zielarchitektur; konkrete Implementierungsstände müssen anhand von Code und CI separat bestätigt werden.
 
 ## 1. Identität und Grundentscheidungen
 
-- **Name:** Mendicant Bias
+- **Name:** MESHWARDEN
 - **Architektur:** hybrid — lokale Open-Source-Clients plus zentrale gemeinschaftliche Intelligence-Dienste
 - **Startplattform:** Linux
 - **Kernlizenz:** Apache License 2.0
@@ -14,7 +14,7 @@
 
 ## 2. Produktziel
 
-Mendicant Bias ist ein gemeinschaftliches, kontinuierlich lernendes, defensives Cyberabwehrnetzwerk. Jeder Endgeräte-Agent ist zugleich lokaler Verteidiger und — mit ausdrücklicher Zustimmung — Sensor des Netzwerks. Das Research-Team sammelt neue Sicherheitsinformationen, untersucht Schwachstellen und unbekannte Angriffsmuster, entwickelt defensive Erkennungen und Schutzmaßnahmen, validiert diese isoliert und verteilt geprüfte Erkenntnisse signiert an die Clients.
+MESHWARDEN ist ein gemeinschaftliches, kontinuierlich lernendes, defensives Cyberabwehrnetzwerk. Jeder Endgeräte-Agent ist zugleich lokaler Verteidiger und — mit ausdrücklicher Zustimmung — Sensor des Netzwerks. Das Research-Team sammelt neue Sicherheitsinformationen, untersucht Schwachstellen und unbekannte Angriffsmuster, entwickelt defensive Erkennungen und Schutzmaßnahmen, validiert diese isoliert und verteilt geprüfte Erkenntnisse signiert an die Clients.
 
 Das System ist kein Werkzeug für unautorisierte Scans oder Angriffe. Forschung und Rekonstruktion finden ausschließlich in eigenen oder ausdrücklich autorisierten, isolierten Laboren statt. Ziel ist das Verständnis defensiver Auswirkungen, die reproduzierbare Prüfung und die Entwicklung von Gegenmaßnahmen.
 

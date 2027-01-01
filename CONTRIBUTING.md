@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for helping improve Mendicant Bias. The project is defensive-only and prioritizes reproducibility, privacy, and safe defaults.
+Thank you for helping improve MESHWARDEN. The project is defensive-only and prioritizes reproducibility, privacy, and safe defaults.
 
 ## Before opening a change
 

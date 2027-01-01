@@ -1,4 +1,4 @@
-# Mendicant Bias — Slice C/D Implementation Brief
+# MESHWARDEN — Slice C/D Implementation Brief
 
 Status: implementation brief for review; not yet accepted as repository ADRs.
 Date: 2026-12-30

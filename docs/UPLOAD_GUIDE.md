@@ -34,7 +34,7 @@ Create `mendicant-bias` under the intended account or organization. Do not initi
 git init -b main
 git add .
 git status --short        # confirm nothing unintended is staged
-git commit -m "Initial Mendicant Bias project scaffold"
+git commit -m "Initial MESHWARDEN project scaffold"
 git remote add origin https://github.com/<OWNER>/mendicant-bias.git
 git push -u origin main
 ```
