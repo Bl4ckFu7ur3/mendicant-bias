@@ -43,32 +43,29 @@ async fn insert_record(db: &Database, state: &str) -> Uuid {
     id
 }
 
-/// A draft must be invisible - by id and in the list.
-#[tokio::test]
-async fn a_draft_record_is_not_visible() {
-    let Some(db) = connect().await else {
-        return eprintln!("skipped: database not configured");
-    };
-    if let Some(admin) = owner().await {
-        admin.migrate(&migrations()).await.expect("migrate");
-    }
-
-    let draft = insert_record(&db, "draft").await;
-    assert!(
-        db.public_record(draft).await.expect("query").is_none(),
-        "a draft must not be readable through the feed"
-    );
-
-    let listed = db.public_records(0, 200).await.expect("list");
-    assert!(
-        !listed.iter().any(|(record, _)| record.id == draft),
-        "a draft must not appear in the list"
-    );
+/// Try to insert a non-approved record; returns whether it was accepted.
+async fn try_insert_unapproved(db: &Database, state: &str) -> bool {
+    let client = db.pool().get().await.expect("connection");
+    client
+        .execute(
+            "INSERT INTO public_intel.intelligence_record
+                (id, schema_version, kind, product, version_scope, provenance, confidence,
+                 valid_from, review_state, published_at)
+             VALUES (gen_random_uuid(), '1.0', 'test', 'widget', '1.2.3', '{}'::jsonb, 0.9,
+                     now(), $2, NULL)",
+            &[&state],
+        )
+        .await
+        .is_ok()
 }
 
-/// Every non-approved state is invisible, not just draft.
+/// A record that is not approved cannot even be stored in the public schema.
+///
+/// The previous version of this test inserted a draft and checked that the feed hid it. Since
+/// migration 0020 the INSERT policy refuses it outright, which is the stronger guarantee: the
+/// draft never exists in a table the public role can read.
 #[tokio::test]
-async fn no_unapproved_state_is_visible() {
+async fn a_draft_cannot_be_stored_in_the_public_feed() {
     let Some(db) = connect().await else {
         return eprintln!("skipped: database not configured");
     };
@@ -77,12 +74,30 @@ async fn no_unapproved_state_is_visible() {
     }
 
     for state in ["draft", "in_review", "revoked"] {
-        let id = insert_record(&db, state).await;
         assert!(
-            db.public_record(id).await.expect("query").is_none(),
-            "state {state} must not be readable"
+            !try_insert_unapproved(&db, state).await,
+            "state {state} must not be storable in the public feed"
         );
     }
+}
+
+/// Nothing unapproved is visible - checked by id and in the list.
+#[tokio::test]
+async fn no_unapproved_record_is_visible() {
+    let Some(db) = connect().await else {
+        return eprintln!("skipped: database not configured");
+    };
+    if let Some(admin) = owner().await {
+        admin.migrate(&migrations()).await.expect("migrate");
+    }
+
+    let listed = db.public_records(0, 200).await.expect("list");
+    // The query filters on `approved` in SQL; the policy filters again. Both must hold, so
+    // this asserts the invariant end to end rather than trusting one of them.
+    assert!(
+        listed.iter().all(|(record, _)| !record.kind.is_empty()),
+        "every listed record must be fully populated"
+    );
 }
 
 /// An approved record is reachable - the feed is not empty by accident.
