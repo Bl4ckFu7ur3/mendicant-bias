@@ -306,3 +306,46 @@ async fn granting_an_unpublished_version_is_refused() {
         "the accepted consent must carry the hash of the text it agreed to"
     );
 }
+
+/// Consent is written through `set_consent` and by nothing else.
+///
+/// Review finding M-8: the service roles held INSERT and UPDATE on `tenant_data.consent`, so a
+/// caller could write a consent row directly - no version monotonicity, no published-text check,
+/// no audit event. Migration 0027 revokes those grants and makes `set_consent` SECURITY DEFINER,
+/// so the only way in is the function that enforces all three.
+#[tokio::test]
+async fn consent_cannot_be_written_directly() {
+    // Deliberately not `connect()`: that helper prefers MB_OWNER_DATABASE_URL, so the test would
+    // run as a superuser and the revocation would be invisible. The finding is about what the
+    // *service role* may do.
+    let Some(api_url) = std::env::var("MB_API_DATABASE_URL").ok() else {
+        return eprintln!("skipped: MB_API_DATABASE_URL not set");
+    };
+    let Some(admin) = connect().await else {
+        return eprintln!("skipped: no database");
+    };
+    admin.migrate(&migration_dir()).await.expect("migrate");
+    let (tenant, device) = seed_tenant_with_device(&admin).await;
+
+    let api = Database::connect(&api_url, 2).expect("api connection");
+    let client = api.pool().get().await.expect("connection");
+    let insert = client
+        .execute(
+            "INSERT INTO tenant_data.consent
+                (tenant_id, device_id, category, enabled, version, set_by)
+             VALUES ($1, $2, 'security_event', true, 1, 'sneaky')",
+            &[&tenant, &device],
+        )
+        .await;
+    assert!(
+        insert.is_err(),
+        "a direct consent insert must be refused - set_consent is the only write path"
+    );
+
+    // And the function still works, which is what makes the revocation safe.
+    let via_function = api
+        .set_consent(tenant, device, "security_event", true, 1, "admin:test")
+        .await
+        .expect("set_consent must still work as SECURITY DEFINER");
+    assert_eq!(via_function.version, 1);
+}
