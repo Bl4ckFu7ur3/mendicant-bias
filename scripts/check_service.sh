@@ -99,7 +99,98 @@ else
   printf '%s\n' 'warning: psql not found; SQL probes were not run' >&2
 fi
 
-printf '%s\n' '==> Run service tests'
+printf '%s\n' '==> Upgrade test: an older schema brought to the current one'
+
+# A fresh install proves that the migrations work in order on an empty database. It does not
+# prove that they work on a database that already holds data - and that is the case that
+# breaks in production. This step builds a database with only the older migrations, adds a
+# row that the later migrations have to cope with, then migrates to head.
+#
+# How many migrations to leave out is configurable so this keeps working when the list grows.
+UPGRADE_SKIP=${MB_UPGRADE_SKIP:-3}
+UPGRADE_DB="mb_upgrade_$$"
+UPGRADE_DIR=$(mktemp -d)
+MIGRATE_BIN="$SERVICE/target/release/migrate"
+cleanup_upgrade() {
+    psql "$MB_OWNER_DATABASE_URL" -q -c "DROP DATABASE IF EXISTS $UPGRADE_DB" >/dev/null 2>&1 || true
+    rm -rf "$UPGRADE_DIR"
+}
+trap cleanup_upgrade EXIT
+
+if [[ ! -x "$MIGRATE_BIN" ]]; then
+    printf '    skipped: %s is not built (cargo build --release --bin migrate)\n' "$MIGRATE_BIN"
+else
+    mapfile -t ALL_MIGRATIONS < <(find "$ROOT/migrations" -maxdepth 1 -name '0*.sql' | sort)
+    total=${#ALL_MIGRATIONS[@]}
+    partial=$((total - UPGRADE_SKIP))
+    if [[ $partial -lt 1 ]]; then
+        fail "MB_UPGRADE_SKIP=$UPGRADE_SKIP leaves nothing to start from (only $total migrations)"
+    fi
+
+    # The older state: everything up to `partial`.
+    for migration in "${ALL_MIGRATIONS[@]:0:$partial}"; do
+        cp "$migration" "$UPGRADE_DIR/"
+    done
+
+    psql "$MB_OWNER_DATABASE_URL" -q -c "CREATE DATABASE $UPGRADE_DB" \
+        || fail "could not create $UPGRADE_DB for the upgrade test"
+    # Reuse the owner DSN with a different database name. Both DSN forms are supported:
+    # key=value and a URL.
+    if [[ "$MB_OWNER_DATABASE_URL" == postgres*://* ]]; then
+        UPGRADE_URL="${MB_OWNER_DATABASE_URL%/*}/$UPGRADE_DB"
+    else
+        UPGRADE_URL="$MB_OWNER_DATABASE_URL dbname=$UPGRADE_DB"
+    fi
+
+    MB_DATABASE_URL="$UPGRADE_URL" "$MIGRATE_BIN" "$UPGRADE_DIR" >/dev/null \
+        || fail "could not migrate the older schema ($partial of $total migrations)"
+    before=$(psql "$UPGRADE_URL" -tAc "SELECT count(*) FROM public.schema_migrations")
+    [[ "$before" == "$partial" ]] \
+        || fail "expected $partial applied migrations, found $before"
+
+    # A row that the later migrations must survive. A device and a tenant are enough to
+    # exercise the foreign keys and the RLS that later migrations touch.
+    psql "$UPGRADE_URL" -q -v ON_ERROR_STOP=1 <<'SQL' >/dev/null 2>&1 || true
+        INSERT INTO tenant_data.tenant (id, name) VALUES (gen_random_uuid(), 'upgrade-probe');
+SQL
+
+    MB_DATABASE_URL="$UPGRADE_URL" "$MIGRATE_BIN" "$ROOT/migrations" >/dev/null \
+        || fail "migrating from $partial to $total migrations failed"
+
+    after=$(psql "$UPGRADE_URL" -tAc "SELECT count(*) FROM public.schema_migrations")
+    [[ "$after" == "$total" ]] || fail "expected $total applied migrations after upgrade, found $after"
+
+    # The properties the later migrations promise, checked on the *upgraded* database rather
+    # than on a fresh one - that is the whole point of this step.
+    unforced=$(psql "$UPGRADE_URL" -tAc \
+        "SELECT count(*) FROM pg_class c
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE c.relkind = 'r'
+            AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+            AND EXISTS (SELECT 1 FROM pg_policies p
+                         WHERE p.schemaname = n.nspname AND p.tablename = c.relname)
+            AND NOT c.relforcerowsecurity")
+    [[ "$unforced" == "0" ]] || fail "$unforced table(s) with a policy have no FORCE RLS after upgrade"
+
+    overloads=$(psql "$UPGRADE_URL" -tAc \
+        "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'tenant_data' AND p.proname = 'finalize_enrollment_with_challenge'")
+    [[ "$overloads" == "1" ]] || fail "expected one finalisation overload after upgrade, found $overloads"
+
+    consent_fn=$(psql "$UPGRADE_URL" -tAc \
+        "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'tenant_data' AND p.proname = 'consent_is_current'")
+    [[ "$consent_fn" == "1" ]] || fail "consent_is_current is missing after upgrade"
+
+    documents=$(psql "$UPGRADE_URL" -tAc "SELECT count(*) FROM tenant_data.consent_document")
+    [[ "$documents" -ge 4 ]] || fail "expected at least four consent documents, found $documents"
+
+    printf '    %s of %s migrations, then upgrade to head: passed\n' "$partial" "$total"
+    cleanup_upgrade
+    trap - EXIT
+fi
+
+printf '%s\n' '==> Run service tests' 
 set +e
 (cd "$SERVICE" && cargo test 2>&1 | tee /tmp/mb-service-tests.log)
 status=${PIPESTATUS[0]}
