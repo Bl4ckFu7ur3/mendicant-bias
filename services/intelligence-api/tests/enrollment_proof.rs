@@ -89,7 +89,7 @@ async fn invite(db: &Database, tenant: Uuid) -> String {
 }
 
 fn fingerprint() -> String {
-    format!("{:064x}", Uuid::new_v4().as_u128())
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
 /// The full flow: invitation, claim with public key, signature, finalisation.

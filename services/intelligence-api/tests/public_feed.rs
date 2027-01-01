@@ -398,14 +398,13 @@ async fn an_approved_case_with_two_curators_actually_publishes() {
     assert!(!created_again, "the second call creates nothing");
 }
 
-
 /// Register a curator certificate and return the `admin:<prefix>` actor string it resolves to.
 ///
 /// Since 0033 an approval is only accepted from a registered certificate, and the role comes from
 /// that row rather than from the caller. A test that passes "admin:test" is testing a path the
 /// product no longer has.
 async fn register_curator(db: &Database, tenant: Uuid, who: &str) -> String {
-    let fingerprint = format!("{:064x}", Uuid::new_v4().as_u128());
+    let fingerprint = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     db.pool()
         .get()
         .await
@@ -473,15 +472,17 @@ async fn one_person_with_two_certificates_cannot_publish_alone() {
     // Two certificates, fingerprint and person fixed, both belonging to the same human.
     let mut actors = Vec::new();
     for index in 0..2u8 {
-        let mut fingerprint = format!("{:064x}", Uuid::new_v4().as_u128());
-        // keep the first 16 characters stable so the actor name is predictable
-        fingerprint.replace_range(..16, &format!("{:016x}", index as u128 + 1));
+        let fingerprint = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
         client
             .execute(
+                // Same `issued_to` for both certificates: since CRIT-2 the person is derived from
+                // that identity, so two certificates of one human share a person_id by
+                // construction. Setting person_id directly no longer works - the trigger derives
+                // it, which is the point.
                 "INSERT INTO tenant_data.admin_certificate
-                    (fingerprint, tenant_id, role, label, person_id)
-                 VALUES ($1, $2, 'curator', $3, $4)",
-                &[&fingerprint, &tenant, &format!("cert-{index}"), &person],
+                    (fingerprint, tenant_id, role, label, issued_to)
+                 VALUES ($1, $2, 'curator', $3, 'alice@example.invalid')",
+                &[&fingerprint, &tenant, &format!("cert-{index}")],
             )
             .await
             .expect("admin certificate");
@@ -514,8 +515,11 @@ async fn one_person_with_two_certificates_cannot_publish_alone() {
     );
 
     // A second *person* is enough.
-    let mut other_fingerprint = format!("{:064x}", uuid::Uuid::new_v4().as_u128());
-    other_fingerprint.replace_range(..16, "00000000000000ff");
+    let mut other_fingerprint = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
     client
         .execute(
             "INSERT INTO tenant_data.admin_certificate

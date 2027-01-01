@@ -75,7 +75,7 @@ async fn the_full_flow_enrolls_one_device() {
     assert_ne!(enrollment_id, Uuid::nil());
 
     // complete binds the fingerprint
-    let fingerprint = format!("{:064x}", Uuid::new_v4().as_u128());
+    let fingerprint = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let enrolled = db
         .complete_enrollment(&secret_hash, "challenge-1", &fingerprint, "0.1.0")
         .await
@@ -108,7 +108,7 @@ async fn a_second_completion_with_the_same_invitation_fails() {
         .complete_enrollment(
             &secret_hash,
             "challenge-1",
-            &format!("{:064x}", Uuid::new_v4().as_u128()),
+            &format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()),
             "0.1.0",
         )
         .await
@@ -127,7 +127,7 @@ async fn a_second_completion_with_the_same_invitation_fails() {
         .complete_enrollment(
             &secret_hash,
             "challenge-1",
-            &format!("{:064x}", Uuid::new_v4().as_u128()),
+            &format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()),
             "0.1.0",
         )
         .await
@@ -156,7 +156,7 @@ async fn a_wrong_challenge_does_not_consume_the_invitation() {
         .complete_enrollment(
             &secret_hash,
             "wrong-challenge",
-            &format!("{:064x}", Uuid::new_v4().as_u128()),
+            &format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()),
             "0.1.0",
         )
         .await
@@ -164,7 +164,7 @@ async fn a_wrong_challenge_does_not_consume_the_invitation() {
     assert!(refused.is_none(), "a wrong challenge must not enroll");
 
     // the correct challenge still works
-    let fingerprint = format!("{:064x}", Uuid::new_v4().as_u128());
+    let fingerprint = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let enrolled = db
         .complete_enrollment(&secret_hash, "right-challenge", &fingerprint, "0.1.0")
         .await
@@ -192,7 +192,7 @@ async fn an_unknown_secret_never_resolves() {
         .complete_enrollment(
             &unknown,
             "c",
-            &format!("{:064x}", Uuid::new_v4().as_u128()),
+            &format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()),
             "0.1.0"
         )
         .await
@@ -242,7 +242,7 @@ async fn a_fingerprint_bound_once_cannot_enroll_again() {
     db.migrate(&migration_dir()).await.expect("migrate");
     let tenant = seed(&db).await;
 
-    let fingerprint = format!("{:064x}", Uuid::new_v4().as_u128());
+    let fingerprint = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
 
     // first enrollment with this certificate
     let (first_hash, _) = seed_invitation(&db, tenant).await;

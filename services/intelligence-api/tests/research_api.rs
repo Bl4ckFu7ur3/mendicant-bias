@@ -99,6 +99,28 @@ async fn transitions_follow_the_state_machine() {
     assert_eq!(audited, 1);
 }
 
+
+/// Register a curator certificate for the given human and return its `admin:<prefix>` actor.
+///
+/// Since 0033 an approval is only accepted from a registered certificate and the role comes from
+/// that row - a fabricated actor string is a path the product no longer has.
+async fn curator(db: &Database, tenant: Uuid, human: &str) -> String {
+    let fingerprint = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    db.pool()
+        .get()
+        .await
+        .expect("connection")
+        .execute(
+            "INSERT INTO tenant_data.admin_certificate
+                (fingerprint, tenant_id, role, label, issued_to)
+             VALUES ($1, $2, 'curator', $3, $3)",
+            &[&fingerprint, &tenant, &human],
+        )
+        .await
+        .expect("curator certificate");
+    format!("admin:{}", &fingerprint[..16])
+}
+
 #[tokio::test]
 async fn one_curator_is_not_enough_two_distinct_are() {
     let Some(db) = connect().await else {
@@ -114,7 +136,7 @@ async fn one_curator_is_not_enough_two_distinct_are() {
         .record_approval(
             tenant,
             case,
-            "admin:aaaaaaaaaaaaaaaa",
+            &curator(&db, tenant, "alice@example.invalid").await,
             "curator",
             Decision::Approve,
             digest,
@@ -129,7 +151,7 @@ async fn one_curator_is_not_enough_two_distinct_are() {
         .record_approval(
             tenant,
             case,
-            "admin:aaaaaaaaaaaaaaaa",
+            &curator(&db, tenant, "alice@example.invalid").await,
             "curator",
             Decision::Approve,
             digest,
@@ -146,7 +168,7 @@ async fn one_curator_is_not_enough_two_distinct_are() {
         .record_approval(
             tenant,
             case,
-            "admin:bbbbbbbbbbbbbbbb",
+            &curator(&db, tenant, "bob@example.invalid").await,
             "curator",
             Decision::Approve,
             digest,

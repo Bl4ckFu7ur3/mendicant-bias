@@ -453,7 +453,7 @@ async fn a_lost_race_leaves_the_invitation_usable() {
     };
     db.migrate(&migration_dir()).await.expect("migrate");
 
-    let shared = format!("{:064x}", Uuid::new_v4().as_u128());
+    let shared = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let winner = seed_tenant(&db).await;
     let loser = seed_tenant(&db).await;
 
