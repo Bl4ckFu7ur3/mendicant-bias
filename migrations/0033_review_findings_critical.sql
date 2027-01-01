@@ -19,10 +19,117 @@
 -- Publication was therefore dead for its only legitimate caller - and no test noticed, because
 -- every publication test runs as the owner. That is the more important defect: the tests prove
 -- nothing about the role that matters.
+-- CRIT-1: the function must run as the owner (0031 granted mb_curator only SELECT on
+-- record_origin), and it must set the tenant context - as the owner under FORCE RLS it cannot
+-- see the case it is asked to publish.
+DROP FUNCTION IF EXISTS public_intel.publish_from_case(uuid, uuid, text);
+
+CREATE OR REPLACE FUNCTION public_intel.publish_from_case(
+    p_case_id   uuid,
+    p_tenant_id uuid,
+    p_actor     text
+) RETURNS TABLE (record_id uuid, created boolean)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    case_state TEXT;
+    case_round integer;
+    digest     text;
+    approvers  integer;
+    new_record uuid;
+BEGIN
+    -- Same lesson as set_consent: as the owner under FORCE RLS the function sees nothing until the
+    -- tenant context is set, and would report "case not found" for a case that exists.
+    PERFORM set_config('app.tenant_id', p_tenant_id::text, true);
+
+    SELECT rc.state, rc.review_round
+      INTO case_state, case_round
+      FROM tenant_data.research_case rc
+     WHERE rc.id = p_case_id AND rc.tenant_id = p_tenant_id;
+
+    IF case_state IS NULL THEN
+        RAISE EXCEPTION 'case not found for this tenant';
+    END IF;
+    IF case_state <> 'approved' THEN
+        RAISE EXCEPTION 'only an approved case can reach the public feed (state is %)', case_state;
+    END IF;
+
+    SELECT a.object_digest INTO digest
+      FROM audit.case_approval a
+     WHERE a.case_id = p_case_id
+       AND a.review_round = case_round
+       AND a.decision = 'approve'
+     ORDER BY a.occurred_at DESC
+     LIMIT 1;
+
+    IF digest IS NULL THEN
+        RAISE EXCEPTION 'no approval recorded for round % - nothing to publish', case_round;
+    END IF;
+
+    SELECT count(DISTINCT COALESCE(a.actor_person::text, 'cert:' || a.actor_id))
+      INTO approvers
+      FROM audit.case_approval a
+     WHERE a.case_id = p_case_id
+       AND a.review_round = case_round
+       AND a.decision = 'approve'
+       AND a.actor_role = 'curator'
+       AND a.object_digest = digest;
+
+    IF approvers < 2 THEN
+        RAISE EXCEPTION
+            'publication needs two distinct people as curators over the current artifact '
+            '(found %)', approvers;
+    END IF;
+
+    INSERT INTO public_intel.intelligence_record
+        (id, schema_version, kind, product, version_scope, provenance, confidence,
+         valid_from, review_state, published_at, source_case_id)
+    VALUES
+        (gen_random_uuid(), '1.0', 'case_publication',
+         'case ' || left(p_case_id::text, 8),
+         'current',
+         jsonb_build_object('case_id', p_case_id, 'artifact_digest', digest,
+                            'review_round', case_round, 'published_by', p_actor),
+         0.5,
+         now(), 'approved', now(), p_case_id)
+    ON CONFLICT (source_case_id) DO NOTHING
+    RETURNING id INTO new_record;
+
+    IF new_record IS NULL THEN
+        SELECT ir.id INTO new_record
+          FROM public_intel.intelligence_record ir
+         WHERE ir.source_case_id = p_case_id;
+        IF new_record IS NULL THEN
+            RAISE EXCEPTION 'publication conflicted but no record for case % exists', p_case_id;
+        END IF;
+        RETURN QUERY SELECT new_record, false;
+        RETURN;
+    END IF;
+
+    -- The origin, kept beside the record.
+    -- No column list in ON CONFLICT: `record_id` is also an OUT parameter of this function, and
+    -- naming it there makes PostgreSQL treat it as a variable rather than a column.
+    INSERT INTO public_intel.record_origin (record_id, tenant_id)
+    VALUES (new_record, p_tenant_id)
+    ON CONFLICT DO NOTHING;
+
+    INSERT INTO audit.audit_event
+        (id, tenant_id, actor_type, action, object_type, object_id, detail)
+    VALUES
+        (gen_random_uuid(), p_tenant_id, 'admin', 'intelligence.published',
+         'intelligence_record', new_record,
+         jsonb_build_object('case_id', p_case_id, 'artifact_digest', digest,
+                            'review_round', case_round, 'actor', p_actor));
+
+    RETURN QUERY SELECT new_record, true;
+END $$;
 ALTER FUNCTION public_intel.publish_from_case(uuid, uuid, text) SECURITY DEFINER;
 ALTER FUNCTION public_intel.publish_from_case(uuid, uuid, text) OWNER TO mb_owner;
 ALTER FUNCTION public_intel.publish_from_case(uuid, uuid, text)
     SET search_path = pg_catalog, public_intel, tenant_data, audit;
+
+REVOKE ALL ON FUNCTION public_intel.publish_from_case(uuid, uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public_intel.publish_from_case(uuid, uuid, text) TO mb_curator;
 
 -- ================================================================ HIGH-2
 -- `mb_api` is a member of `mb_curator` and therefore held INSERT on the feed table. The review

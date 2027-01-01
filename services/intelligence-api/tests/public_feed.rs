@@ -201,7 +201,14 @@ async fn a_case_can_only_be_published_once() {
     let Some(db) = connect().await else {
         return eprintln!("skipped: no database");
     };
-    let client = db.pool().get().await.expect("connection");
+    // This test is about the unique constraint on source_case_id, not about who may write. Since
+    // 0033 no service role holds INSERT on the feed - the publishing function is the only path -
+    // so arranging two rows here takes the owner.
+    let Some(admin) = owner().await else {
+        return eprintln!("skipped: no owner connection");
+    };
+    admin.migrate(&migrations()).await.expect("migrate");
+    let client = admin.pool().get().await.expect("connection");
 
     let case_id = Uuid::new_v4();
 
@@ -341,8 +348,10 @@ async fn an_approved_case_with_two_curators_actually_publishes() {
         .await
         .expect("case");
 
-    // Two different curators over the same artifact.
-    for actor in ["admin:curator-one", "admin:curator-two"] {
+    // Two different curators - real certificates, since the role now comes from them.
+    let first = register_curator(&admin, tenant, "curator-one").await;
+    let second = register_curator(&admin, tenant, "curator-two").await;
+    for actor in [&first, &second] {
         client
             .execute(
                 "INSERT INTO audit.case_approval
@@ -387,6 +396,29 @@ async fn an_approved_case_with_two_curators_actually_publishes() {
     let created_again: bool = again.get("created");
     assert_eq!(same, record_id, "the same record must come back");
     assert!(!created_again, "the second call creates nothing");
+}
+
+
+/// Register a curator certificate and return the `admin:<prefix>` actor string it resolves to.
+///
+/// Since 0033 an approval is only accepted from a registered certificate, and the role comes from
+/// that row rather than from the caller. A test that passes "admin:test" is testing a path the
+/// product no longer has.
+async fn register_curator(db: &Database, tenant: Uuid, who: &str) -> String {
+    let fingerprint = format!("{:064x}", Uuid::new_v4().as_u128());
+    db.pool()
+        .get()
+        .await
+        .expect("connection")
+        .execute(
+            "INSERT INTO tenant_data.admin_certificate
+                (fingerprint, tenant_id, role, label, issued_to)
+             VALUES ($1, $2, 'curator', $3, $3)",
+            &[&fingerprint, &tenant, &who],
+        )
+        .await
+        .expect("certificate");
+    format!("admin:{}", &fingerprint[..16])
 }
 
 /// Read a record through the public query path, as the service does.
