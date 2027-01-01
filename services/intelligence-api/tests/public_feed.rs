@@ -27,7 +27,7 @@ fn migrations() -> std::path::PathBuf {
 
 /// Insert a record directly, so the visibility rules can be tested without building a whole
 /// research case first.
-async fn insert_record(db: &Database, state: &str) -> Uuid {
+async fn insert_record(_db: &Database, state: &str) -> Uuid {
     // Writes as the owner, deliberately: since 0033 no service role may insert into the feed, so
     // the only way to arrange a row is the owner. The test is about what the *feed* shows, not
     // about who may write - and a fixture that used the API role's write grant was hiding the
@@ -198,7 +198,7 @@ async fn publication_without_two_curators_is_refused() {
 /// the thing that makes the race impossible.
 #[tokio::test]
 async fn a_case_can_only_be_published_once() {
-    let Some(db) = connect().await else {
+    let Some(_db) = connect().await else {
         return eprintln!("skipped: no database");
     };
     // This test is about the unique constraint on source_case_id, not about who may write. Since
@@ -444,7 +444,7 @@ async fn one_person_with_two_certificates_cannot_publish_alone() {
 
     let tenant = Uuid::new_v4();
     let case = Uuid::new_v4();
-    let person = Uuid::new_v4();
+    let _person = Uuid::new_v4();
     let client = admin.pool().get().await.expect("connection");
     let api = Database::connect(
         &std::env::var("MB_API_DATABASE_URL").expect("MB_API_DATABASE_URL"),
@@ -515,7 +515,7 @@ async fn one_person_with_two_certificates_cannot_publish_alone() {
     );
 
     // A second *person* is enough.
-    let mut other_fingerprint = format!(
+    let other_fingerprint = format!(
         "{}{}",
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()

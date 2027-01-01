@@ -76,7 +76,7 @@ async fn transitions_follow_the_state_machine() {
         tenant,
         case,
         intelligence_api::model::WorkflowState::Rejected,
-        "admin:test",
+        &curator(&db, tenant, "test@example.invalid").await,
     )
     .await
     .expect("allowed transition");
@@ -98,7 +98,6 @@ async fn transitions_follow_the_state_machine() {
         .get(0);
     assert_eq!(audited, 1);
 }
-
 
 /// Register a curator certificate for the given human and return its `admin:<prefix>` actor.
 ///
@@ -199,10 +198,11 @@ async fn approvals_for_different_digests_do_not_add_up() {
     db.migrate(&migration_dir()).await.expect("migrate");
     let (tenant, case) = seed(&db).await;
 
+    let alice = curator(&db, tenant, "digest-alice@example.invalid").await;
     db.record_approval(
         tenant,
         case,
-        "admin:aaaa",
+        &alice,
         "curator",
         Decision::Approve,
         "sha256:v1",
@@ -213,7 +213,7 @@ async fn approvals_for_different_digests_do_not_add_up() {
         .record_approval(
             tenant,
             case,
-            "admin:bbbb",
+            &curator(&db, tenant, "bob@example.invalid").await,
             "curator",
             Decision::Approve,
             "sha256:v2",
@@ -249,21 +249,15 @@ async fn a_rejection_blocks_the_round_and_a_new_round_starts_clean() {
     let digest = "sha256:artifact-v1";
 
     // round 1: one approve, one reject
-    db.record_approval(
-        tenant,
-        case,
-        "admin:aaaa",
-        "curator",
-        Decision::Approve,
-        digest,
-    )
-    .await
-    .expect("approve");
+    let alice = curator(&db, tenant, "round-alice@example.invalid").await;
+    db.record_approval(tenant, case, &alice, "curator", Decision::Approve, digest)
+        .await
+        .expect("approve");
     let (round, approvals) = db
         .record_approval(
             tenant,
             case,
-            "admin:bbbb",
+            &curator(&db, tenant, "bob@example.invalid").await,
             "curator",
             Decision::Reject,
             digest,
@@ -293,7 +287,7 @@ async fn a_rejection_blocks_the_round_and_a_new_round_starts_clean() {
         .record_approval(
             tenant,
             case,
-            "admin:aaaa",
+            &curator(&db, tenant, "alice@example.invalid").await,
             "curator",
             Decision::Approve,
             "sha256:v2",
