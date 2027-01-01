@@ -79,18 +79,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .map_err(|error| format!("cannot read MB_CRL_PATH {path}: {error}"))?;
             // Verified against the first certificate of the configured CA bundle: that is
             // the issuer the client chains are validated against.
-            let issuer = tls::first_ca_der(&ca_bundle)?;
+            // Every CA of the bundle: the list is verified against its issuer, which may be
+            // any of them (rotation, separate server and client CAs).
+            let issuers = tls::ca_ders(&ca_bundle)?;
             let now = intelligence_api::revocation::unix_now();
-            let list =
-                intelligence_api::revocation::RevocationList::parse(&bytes, &issuer, now, &path)
-                    .map_err(|error| format!("MB_CRL_PATH {path}: {error}"))?;
+            let list = intelligence_api::revocation::RevocationList::parse_any(
+                &bytes,
+                &issuers,
+                now,
+                std::path::PathBuf::from(&path),
+            )
+            .map_err(|error| format!("MB_CRL_PATH {path}: {error}"))?;
             if list.is_empty() {
                 eprintln!("note: the CRL at {path} lists no revoked certificates");
             } else {
                 eprintln!("CRL loaded from {path}: {} revoked serial(s)", list.len());
             }
             Some(std::sync::Arc::new(
-                intelligence_api::revocation::RevocationChecker::new(list, issuer),
+                intelligence_api::revocation::RevocationChecker::new(list, issuers),
             ))
         }
         Err(_) => None,
