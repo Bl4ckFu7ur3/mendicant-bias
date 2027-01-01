@@ -167,11 +167,18 @@ curl -s --max-time 3 --cacert "$CA_PEM" -o /dev/null "$API/v1/devices/me" \
     && fail "the API answered without a client certificate"
 ok "no certificate, no answer"
 
-# ------------------------------------------------------------------ 7. consent
 step "7. Consent granted explicitly"
+# A consent version needs published text before a device may agree to it, and `set_consent` needs
+# a tenant context to see the device at all. Both are enforced by the database now; the test goes
+# through them instead of around them, which is what an operator does.
+psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$DB_NAME" -q -c \
+    "INSERT INTO tenant_data.consent_document (category, version, text_digest, published_at, source)
+     VALUES ('security_event', 1, 'e2e0000000000000000000000000000000000000000000000000000000000000', now(), 'e2e')
+     ON CONFLICT DO NOTHING" >/dev/null 2>&1 \
+    || fail "could not publish the consent document"
 psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$DB_NAME" -q -c \
     "SELECT tenant_data.set_consent('$TENANT', '$DEVICE_ID', 'security_event', true, 1, 'admin:e2e')" \
-    >/dev/null 2>&1 || fail "set_consent(version 1) failed - is the consent document published?"
+    >/dev/null 2>&1 || fail "set_consent(version 1) failed although the consent document is published"
 CONSENT=$(curl -sS -w '\n%{http_code}' "${DEVICE[@]}" "$API/v1/devices/me/consents")
 CODE=$(printf '%s' "$CONSENT" | tail -1)
 [[ "$CODE" == "200" ]] || fail "consent read returned $CODE"
