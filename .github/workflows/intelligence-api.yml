@@ -98,3 +98,71 @@ jobs:
         run: |
           psql "$MB_DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE quarantine_probe"
           tests/legacy_quarantine_probe.sh "$MB_QUARANTINE_DATABASE_URL"
+
+  # The end-to-end proof: a real agent binary, a real TLS server, real certificates, a real
+  # database. It ran only by hand until now, which meant the one test that exercises the whole
+  # flow could rot without anybody noticing - and it had: two defects surfaced the first time it
+  # ran here (set_consent had no tenant context, and a fix of mine had silently reverted H-2).
+  e2e:
+    name: end-to-end (agent, API, mTLS, consent)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: backend
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CARGO_TERM_COLOR: always
+      # The script creates and drops its own throwaway database, so it talks to the server
+      # directly rather than to a prepared one.
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target\nservices/intelligence-api -> target"
+
+      # Both binaries, release profile - the script insists on them and refuses to run otherwise.
+      - name: build the binaries the test drives
+        run: |
+          cargo build --release -p mendicant-agent
+          cargo build --release --manifest-path services/intelligence-api/Cargo.toml --bin serve
+
+      - name: check the tools the script needs
+        run: |
+          for tool in openssl curl psql; do
+            command -v "$tool" >/dev/null || { echo "::error::$tool is missing"; exit 1; }
+          done
+
+      - name: run the end-to-end test
+        run: |
+          # tee so the log survives, and check the summary line afterwards: a run that skipped
+          # steps must not be able to look green.
+          set -o pipefail
+          ./tests/e2e/client_backend.sh 2>&1 | tee /tmp/e2e.log
+          grep -q 'All ten steps passed' /tmp/e2e.log || {
+            echo "::error::the script did not report all ten steps"
+            exit 1
+          }
+
+      - name: upload the log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-log
+          path: /tmp/e2e.log
