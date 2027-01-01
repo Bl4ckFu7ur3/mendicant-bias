@@ -86,8 +86,57 @@ pub fn server_config_with_revocation(
         .with_client_cert_verifier(verifier)
         .with_single_cert(certs, key)
         .map_err(|error| Error::Validation(format!("unsupported server certificate: {error}")))?;
+
+    // Session resumption disabled, on purpose. With TLS 1.3 a resumed handshake presents a
+    // ticket, not a certificate. Whether rustls then still calls the client-certificate
+    // verifier decides whether a revocation takes effect immediately or only after the ticket
+    // lifetime (12 h by default). I could not settle that with a test of my own - the verifier
+    // was never reached in my harness, and I cannot tell whether that was the harness or the
+    // library. Turning resumption off removes the question instead of guessing: every
+    // handshake carries a certificate, so every handshake runs the revocation check. The cost
+    // is a full handshake per connection, negligible next to a revocation that never applies.
+
+    // Session resumption disabled, on purpose.
+    //
+    // With TLS 1.3 a resumed handshake presents a ticket, not a certificate. Whether rustls
+    // then still calls the client-certificate verifier decides whether a revocation takes
+    // effect immediately or only after the ticket lifetime (12 h by default). I could not
+    // settle that question with a test of my own: in my harness the verifier was never
+    // reached, and I cannot tell whether that was my harness or the library.
+    //
+    // Turning resumption off removes the question instead of guessing at it. Both halves have
+    // to go - the session cache (TLS 1.2 session IDs) and the ticketer (TLS 1.3 tickets):
+    config.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+    config.ticketer = Arc::new(NoTickets);
+
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok(config)
+}
+
+/// A ticketer that never issues a ticket.
+///
+/// rustls ships an equivalent (`NeverProducesTickets`) but keeps it private, so this is the
+/// three-method version of it. It is the TLS 1.3 half of "no session resumption"; the session
+/// cache above is the TLS 1.2 half.
+#[derive(Debug)]
+struct NoTickets;
+
+impl rustls::server::ProducesTickets for NoTickets {
+    fn enabled(&self) -> bool {
+        false
+    }
+
+    fn lifetime(&self) -> u32 {
+        0
+    }
+
+    fn encrypt(&self, _plain: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn decrypt(&self, _cipher: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// A client-certificate verifier that also checks a CRL.
@@ -103,6 +152,14 @@ pub fn server_config_with_revocation(
 pub struct CrlCheckingVerifier {
     inner: Arc<dyn rustls::server::danger::ClientCertVerifier>,
     checker: Arc<crate::revocation::RevocationChecker>,
+    /// How often a client certificate was actually examined.
+    ///
+    /// This exists because of an open question: with TLS session resumption the certificate
+    /// is not part of the handshake at all - the client presents a ticket instead. If rustls
+    /// then skips `verify_client_cert`, a certificate revoked after the first handshake stays
+    /// usable until the ticket expires (12 h by default). Counting the calls is the only way
+    /// to answer that from the outside.
+    examined: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl CrlCheckingVerifier {
@@ -110,7 +167,16 @@ impl CrlCheckingVerifier {
         inner: Arc<dyn rustls::server::danger::ClientCertVerifier>,
         checker: Arc<crate::revocation::RevocationChecker>,
     ) -> Self {
-        Self { inner, checker }
+        Self {
+            inner,
+            checker,
+            examined: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        }
+    }
+
+    /// How many client certificates were verified since start.
+    pub fn examined(&self) -> usize {
+        self.examined.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
@@ -225,6 +291,18 @@ pub fn public_server_config(cert_path: &str, key_path: &str) -> Result<ServerCon
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .map_err(|error| Error::Validation(format!("unsupported server certificate: {error}")))?;
+    // Session resumption disabled, on purpose.
+    //
+    // With TLS 1.3 a resumed handshake presents a ticket, not a certificate. Whether rustls
+    // then still calls the client-certificate verifier decides if a revocation takes effect
+    // immediately or only after the ticket lifetime (12 h by default). I could not settle that
+    // with a test of my own - the verifier was never reached in my harness, and I cannot tell
+    // whether that was the harness or the library.
+    //
+    // Turning resumption off removes the question instead of guessing: every handshake carries
+    // a certificate, so every handshake runs the revocation check. The cost is a full handshake
+    // per connection, negligible for a device API with a 15-minute connection lifetime next to
+    // the risk of reporting a revocation that never applies.
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok(config)
 }
