@@ -16,6 +16,9 @@
 #  10. device revoked, the next call is refused
 #
 # Requirements: openssl, curl, psql, a running PostgreSQL, the release binaries built.
+# Credentials come from PGUSER/PGPASSWORD: locally trust auth usually makes the password
+# unnecessary, in CI it is not - the first CI run failed with 'invalid connection string' because
+# the DSN had no password at all.
 # Nothing production: throwaway CA, throwaway certificates, a temporary database, all in a
 # scratch directory that is removed afterwards.
 #
@@ -88,7 +91,7 @@ ok "CA, server, device and admin certificate issued"
 # ------------------------------------------------------------------ database
 step "Database"
 createdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$DB_NAME"
-MB_DATABASE_URL="host=$PGHOST port=$PGPORT user=$PGUSER dbname=$DB_NAME" \
+MB_DATABASE_URL="host=$PGHOST port=$PGPORT user=$PGUSER dbname=$DB_NAME${PGPASSWORD:+ password=$PGPASSWORD}" \
     "$SERVICE/target/release/migrate" "$ROOT/migrations" >/dev/null
 psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$DB_NAME" -q -v ON_ERROR_STOP=1 \
     -f "$ROOT/tests/setup_probe_role.sql" >/dev/null 2>&1 || true
@@ -102,7 +105,7 @@ ok "database $DB_NAME migrated, tenant and admin certificate registered"
 
 # ------------------------------------------------------------------ server
 step "Server start"
-MB_DATABASE_URL="host=$PGHOST port=$PGPORT user=$PGUSER dbname=$DB_NAME" \
+MB_DATABASE_URL="host=$PGHOST port=$PGPORT user=$PGUSER dbname=$DB_NAME${PGPASSWORD:+ password=$PGPASSWORD}" \
 MB_TLS_CERT="$WORK/server.pem" MB_TLS_KEY="$WORK/server.key" MB_CA_BUNDLE="$CA_PEM" \
 MB_BIND=127.0.0.1:18443 MB_MANAGEMENT_BIND=127.0.0.1:18082 \
     "$SERVER_BIN" > "$WORK/server.log" 2>&1 &
@@ -167,11 +170,18 @@ curl -s --max-time 3 --cacert "$CA_PEM" -o /dev/null "$API/v1/devices/me" \
     && fail "the API answered without a client certificate"
 ok "no certificate, no answer"
 
-# ------------------------------------------------------------------ 7. consent
 step "7. Consent granted explicitly"
+# A consent version needs published text before a device may agree to it, and `set_consent` needs
+# a tenant context to see the device at all. Both are enforced by the database now; the test goes
+# through them instead of around them, which is what an operator does.
+psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$DB_NAME" -q -c \
+    "INSERT INTO tenant_data.consent_document (category, version, text_digest, published_at, source)
+     VALUES ('security_event', 1, 'e2e0000000000000000000000000000000000000000000000000000000000000', now(), 'e2e')
+     ON CONFLICT DO NOTHING" >/dev/null 2>&1 \
+    || fail "could not publish the consent document"
 psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$DB_NAME" -q -c \
     "SELECT tenant_data.set_consent('$TENANT', '$DEVICE_ID', 'security_event', true, 1, 'admin:e2e')" \
-    >/dev/null 2>&1 || fail "set_consent(version 1) failed - is the consent document published?"
+    >/dev/null 2>&1 || fail "set_consent(version 1) failed although the consent document is published"
 CONSENT=$(curl -sS -w '\n%{http_code}' "${DEVICE[@]}" "$API/v1/devices/me/consents")
 CODE=$(printf '%s' "$CONSENT" | tail -1)
 [[ "$CODE" == "200" ]] || fail "consent read returned $CODE"

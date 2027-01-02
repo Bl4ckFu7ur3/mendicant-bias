@@ -369,7 +369,11 @@ fn body_of_size(size: usize, summary: &str, consent_version: i32) -> Vec<u8> {
 
 async fn router_with_device(db: &Database) -> (axum::Router, String, i32) {
     let (tenant, device) = seed(db, Some((true, 1))).await;
-    let fingerprint = format!("{:064x}", uuid::Uuid::new_v4().as_u128());
+    let fingerprint = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
     db.pool()
         .get()
         .await

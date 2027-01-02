@@ -57,6 +57,10 @@ pub struct CaseDetail {
 #[derive(Debug, Serialize, Clone)]
 pub struct ApprovalRecord {
     pub actor_id: String,
+    /// The human behind the approving certificate. `None` for decisions recorded before the
+    /// person was tracked; those fall back to the certificate when counting, which is honest -
+    /// it cannot be attributed to a human and must not be merged with one.
+    pub actor_person: Option<Uuid>,
     pub actor_role: String,
     pub decision: String,
     pub object_digest: String,
@@ -275,6 +279,11 @@ pub async fn record_approval(
                 .iter()
                 .map(|record| Approval {
                     actor_id: uuid_from_actor(&record.actor_id),
+                    // Two certificates of one human count once. Migration 0033 derives this from
+                    // the identity the operator stated; older rows have none.
+                    person_id: record
+                        .actor_person
+                        .unwrap_or_else(|| uuid_from_actor(&record.actor_id)),
                     role: domain_role(&record.actor_role),
                     decision: match record.decision.as_str() {
                         "approve" => Decision::Approve,

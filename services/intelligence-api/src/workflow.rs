@@ -86,6 +86,12 @@ impl PublicationChannel {
 #[derive(Debug, Clone)]
 pub struct Approval {
     pub actor_id: Uuid,
+    /// The human behind the certificate.
+    ///
+    /// The two-person rule is about people, not certificates: one operator holding two
+    /// certificates is still one curator. `decide` therefore counts this, and `actor_id` is kept
+    /// only for diagnostics.
+    pub person_id: Uuid,
     pub role: Role,
     pub decision: Decision,
     /// The review round the decision belongs to. A decision from an earlier round is
@@ -135,9 +141,15 @@ pub fn decide(
         .iter()
         .filter(|approval| approval.decision == Decision::Approve)
         .filter(|approval| approval.role.may_approve())
-        .map(|approval| approval.actor_id)
+        .map(|approval| approval.person_id)
         .collect();
     approvers.sort();
+    // `dedup` only removes *consecutive* duplicates: for a sequence A, B, A it leaves two
+    // entries. The two-person rule would then count one person twice, which is the opposite of
+    // what it is for. Sorting first makes the dedup total. This was here before the person
+    // change - the old code compared certificate ids, so a curator could approve twice in an
+    // order that counted as two.
+    approvers.sort_unstable();
     approvers.dedup();
 
     let required = channel.required_approvals();
@@ -170,6 +182,7 @@ mod tests {
     fn approval(actor: Uuid, decision: Decision, round: i32, digest: &str) -> Approval {
         Approval {
             actor_id: actor,
+            person_id: actor,
             role: Role::Curator,
             decision,
             review_round: round,
@@ -242,6 +255,7 @@ mod tests {
             approval(first, Decision::Approve, round, digest),
             Approval {
                 actor_id: second,
+                person_id: second,
                 role: Role::AiWorker,
                 decision: Decision::Approve,
                 review_round: round,

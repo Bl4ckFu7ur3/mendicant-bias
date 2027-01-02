@@ -21,7 +21,7 @@ fn migration_dir() -> std::path::PathBuf {
 async fn seed(db: &Database) -> (Uuid, Uuid, String) {
     let tenant = Uuid::new_v4();
     let device = Uuid::new_v4();
-    let fingerprint = format!("{:064x}", Uuid::new_v4().as_u128());
+    let fingerprint = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let client = db.pool().get().await.expect("connection");
     client
         .batch_execute(&format!(

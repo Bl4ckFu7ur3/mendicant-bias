@@ -27,9 +27,14 @@ fn migrations() -> std::path::PathBuf {
 
 /// Insert a record directly, so the visibility rules can be tested without building a whole
 /// research case first.
-async fn insert_record(db: &Database, state: &str) -> Uuid {
+async fn insert_record(_db: &Database, state: &str) -> Uuid {
+    // Writes as the owner, deliberately: since 0033 no service role may insert into the feed, so
+    // the only way to arrange a row is the owner. The test is about what the *feed* shows, not
+    // about who may write - and a fixture that used the API role's write grant was hiding the
+    // fact that the grant existed (review finding HIGH-2).
+    let owner = owner().await.expect("owner connection");
     let id = Uuid::new_v4();
-    let client = db.pool().get().await.expect("connection");
+    let client = owner.pool().get().await.expect("connection");
     client
         .execute(
             "INSERT INTO public_intel.intelligence_record
@@ -193,10 +198,17 @@ async fn publication_without_two_curators_is_refused() {
 /// the thing that makes the race impossible.
 #[tokio::test]
 async fn a_case_can_only_be_published_once() {
-    let Some(db) = connect().await else {
+    let Some(_db) = connect().await else {
         return eprintln!("skipped: no database");
     };
-    let client = db.pool().get().await.expect("connection");
+    // This test is about the unique constraint on source_case_id, not about who may write. Since
+    // 0033 no service role holds INSERT on the feed - the publishing function is the only path -
+    // so arranging two rows here takes the owner.
+    let Some(admin) = owner().await else {
+        return eprintln!("skipped: no owner connection");
+    };
+    admin.migrate(&migrations()).await.expect("migrate");
+    let client = admin.pool().get().await.expect("connection");
 
     let case_id = Uuid::new_v4();
 
@@ -336,8 +348,10 @@ async fn an_approved_case_with_two_curators_actually_publishes() {
         .await
         .expect("case");
 
-    // Two different curators over the same artifact.
-    for actor in ["admin:curator-one", "admin:curator-two"] {
+    // Two different curators - real certificates, since the role now comes from them.
+    let first = register_curator(&admin, tenant, "curator-one").await;
+    let second = register_curator(&admin, tenant, "curator-two").await;
+    for actor in [&first, &second] {
         client
             .execute(
                 "INSERT INTO audit.case_approval
@@ -384,6 +398,28 @@ async fn an_approved_case_with_two_curators_actually_publishes() {
     assert!(!created_again, "the second call creates nothing");
 }
 
+/// Register a curator certificate and return the `admin:<prefix>` actor string it resolves to.
+///
+/// Since 0033 an approval is only accepted from a registered certificate, and the role comes from
+/// that row rather than from the caller. A test that passes "admin:test" is testing a path the
+/// product no longer has.
+async fn register_curator(db: &Database, tenant: Uuid, who: &str) -> String {
+    let fingerprint = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    db.pool()
+        .get()
+        .await
+        .expect("connection")
+        .execute(
+            "INSERT INTO tenant_data.admin_certificate
+                (fingerprint, tenant_id, role, label, issued_to)
+             VALUES ($1, $2, 'curator', $3, $3)",
+            &[&fingerprint, &tenant, &who],
+        )
+        .await
+        .expect("certificate");
+    format!("admin:{}", &fingerprint[..16])
+}
+
 /// Read a record through the public query path, as the service does.
 async fn db_public_record(id: &Uuid) -> Option<intelligence_api::intelligence::PublicRecord> {
     let url = std::env::var("MB_OWNER_DATABASE_URL").ok()?;
@@ -408,7 +444,7 @@ async fn one_person_with_two_certificates_cannot_publish_alone() {
 
     let tenant = Uuid::new_v4();
     let case = Uuid::new_v4();
-    let person = Uuid::new_v4();
+    let _person = Uuid::new_v4();
     let client = admin.pool().get().await.expect("connection");
     let api = Database::connect(
         &std::env::var("MB_API_DATABASE_URL").expect("MB_API_DATABASE_URL"),
@@ -436,15 +472,17 @@ async fn one_person_with_two_certificates_cannot_publish_alone() {
     // Two certificates, fingerprint and person fixed, both belonging to the same human.
     let mut actors = Vec::new();
     for index in 0..2u8 {
-        let mut fingerprint = format!("{:064x}", Uuid::new_v4().as_u128());
-        // keep the first 16 characters stable so the actor name is predictable
-        fingerprint.replace_range(..16, &format!("{:016x}", index as u128 + 1));
+        let fingerprint = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
         client
             .execute(
+                // Same `issued_to` for both certificates: since CRIT-2 the person is derived from
+                // that identity, so two certificates of one human share a person_id by
+                // construction. Setting person_id directly no longer works - the trigger derives
+                // it, which is the point.
                 "INSERT INTO tenant_data.admin_certificate
-                    (fingerprint, tenant_id, role, label, person_id)
-                 VALUES ($1, $2, 'curator', $3, $4)",
-                &[&fingerprint, &tenant, &format!("cert-{index}"), &person],
+                    (fingerprint, tenant_id, role, label, issued_to)
+                 VALUES ($1, $2, 'curator', $3, 'alice@example.invalid')",
+                &[&fingerprint, &tenant, &format!("cert-{index}")],
             )
             .await
             .expect("admin certificate");
@@ -477,8 +515,11 @@ async fn one_person_with_two_certificates_cannot_publish_alone() {
     );
 
     // A second *person* is enough.
-    let mut other_fingerprint = format!("{:064x}", uuid::Uuid::new_v4().as_u128());
-    other_fingerprint.replace_range(..16, "00000000000000ff");
+    let other_fingerprint = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
     client
         .execute(
             "INSERT INTO tenant_data.admin_certificate

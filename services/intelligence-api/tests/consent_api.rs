@@ -62,7 +62,7 @@ async fn seed_tenant_with_device(db: &Database) -> (Uuid, Uuid) {
 }
 
 async fn register_admin(db: &Database, tenant: Uuid, role: &str) -> String {
-    let fingerprint = format!("{:064x}", Uuid::new_v4().as_u128());
+    let fingerprint = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     db.pool()
         .get()
         .await
@@ -220,7 +220,7 @@ async fn only_registered_admin_certificates_resolve() {
     assert_eq!(role, "consent_admin");
 
     // unknown fingerprint
-    let unknown = format!("{:064x}", Uuid::new_v4().as_u128());
+    let unknown = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     assert!(db.resolve_admin(&unknown).await.expect("resolve").is_none());
 
     // malformed values never reach the lookup
@@ -250,7 +250,7 @@ async fn a_device_certificate_is_not_an_admin_certificate() {
     db.migrate(&migration_dir()).await.expect("migrate");
 
     let (tenant, device) = seed_tenant_with_device(&db).await;
-    let device_fingerprint = format!("{:064x}", Uuid::new_v4().as_u128());
+    let device_fingerprint = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     db.pool()
         .get()
         .await

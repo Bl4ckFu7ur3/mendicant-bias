@@ -157,11 +157,31 @@ async fn the_api_role_can_write_what_the_service_writes() {
         )
         .await
         .expect("the API role must be able to transition a case");
+    // Since 0033 an approval needs a registered certificate and takes its role from there, so the
+    // test registers one - through the API role, which is the point: the service must be able to
+    // do this, and only this.
+    let fingerprint = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    // The certificate is issued by the owner - that is an administrative act, not something the
+    // service role does. The approval below is then recorded by the API role, which is what this
+    // test is about.
+    owner_db
+        .pool()
+        .get()
+        .await
+        .expect("connection")
+        .execute(
+            "INSERT INTO tenant_data.admin_certificate
+                (fingerprint, tenant_id, role, label, issued_to)
+             VALUES ($1, $2, 'curator', 'rls operator', 'rls@example.invalid')",
+            &[&fingerprint, &tenant],
+        )
+        .await
+        .expect("the owner must be able to register a certificate");
     api_db
         .record_approval(
             tenant,
             case_id,
-            "admin:aaaaaaaaaaaaaaaa",
+            &format!("admin:{}", &fingerprint[..16]),
             "curator",
             intelligence_api::workflow::Decision::Approve,
             "digest-1",

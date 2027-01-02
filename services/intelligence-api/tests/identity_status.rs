@@ -21,7 +21,7 @@ fn migration_dir() -> std::path::PathBuf {
 async fn seed_device(db: &Database, status: &str) -> (Uuid, String) {
     let tenant = Uuid::new_v4();
     let device = Uuid::new_v4();
-    let fingerprint = format!("{:064x}", Uuid::new_v4().as_u128());
+    let fingerprint = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let revoked_at = if status == "revoked" { "now()" } else { "NULL" };
     let client = db.pool().get().await.expect("connection");
     client
@@ -112,7 +112,7 @@ async fn unknown_and_malformed_fingerprints_resolve_to_nothing() {
         );
     }
 
-    let unknown = format!("{:064x}", Uuid::new_v4().as_u128());
+    let unknown = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     assert!(
         DeviceIdentity::resolve(&db, &unknown)
             .await

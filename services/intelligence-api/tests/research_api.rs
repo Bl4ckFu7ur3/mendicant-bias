@@ -76,7 +76,7 @@ async fn transitions_follow_the_state_machine() {
         tenant,
         case,
         intelligence_api::model::WorkflowState::Rejected,
-        "admin:test",
+        &curator(&db, tenant, "test@example.invalid").await,
     )
     .await
     .expect("allowed transition");
@@ -99,6 +99,27 @@ async fn transitions_follow_the_state_machine() {
     assert_eq!(audited, 1);
 }
 
+/// Register a curator certificate for the given human and return its `admin:<prefix>` actor.
+///
+/// Since 0033 an approval is only accepted from a registered certificate and the role comes from
+/// that row - a fabricated actor string is a path the product no longer has.
+async fn curator(db: &Database, tenant: Uuid, human: &str) -> String {
+    let fingerprint = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    db.pool()
+        .get()
+        .await
+        .expect("connection")
+        .execute(
+            "INSERT INTO tenant_data.admin_certificate
+                (fingerprint, tenant_id, role, label, issued_to)
+             VALUES ($1, $2, 'curator', $3, $3)",
+            &[&fingerprint, &tenant, &human],
+        )
+        .await
+        .expect("curator certificate");
+    format!("admin:{}", &fingerprint[..16])
+}
+
 #[tokio::test]
 async fn one_curator_is_not_enough_two_distinct_are() {
     let Some(db) = connect().await else {
@@ -114,7 +135,7 @@ async fn one_curator_is_not_enough_two_distinct_are() {
         .record_approval(
             tenant,
             case,
-            "admin:aaaaaaaaaaaaaaaa",
+            &curator(&db, tenant, "alice@example.invalid").await,
             "curator",
             Decision::Approve,
             digest,
@@ -129,7 +150,7 @@ async fn one_curator_is_not_enough_two_distinct_are() {
         .record_approval(
             tenant,
             case,
-            "admin:aaaaaaaaaaaaaaaa",
+            &curator(&db, tenant, "alice@example.invalid").await,
             "curator",
             Decision::Approve,
             digest,
@@ -137,8 +158,15 @@ async fn one_curator_is_not_enough_two_distinct_are() {
         .await
         .expect("second approval");
     assert_eq!(again.len(), 2, "both rows are recorded");
-    // but only one distinct approver
-    let distinct: std::collections::HashSet<_> = again.iter().map(|a| &a.actor_id).collect();
+    // But only one distinct *person*: two certificates, one human.
+    //
+    // This assertion used to compare `actor_id` - certificate fingerprints - and passed only
+    // because both approvals happened to carry the same id. The rule is about people, so the test
+    // has to be too, otherwise it proves nothing about the rule it names.
+    let distinct: std::collections::HashSet<_> = again
+        .iter()
+        .map(|a| a.actor_person.expect("the approval must name a person"))
+        .collect();
     assert_eq!(distinct.len(), 1, "one person, two rows");
 
     // a second, different curator satisfies it
@@ -146,14 +174,17 @@ async fn one_curator_is_not_enough_two_distinct_are() {
         .record_approval(
             tenant,
             case,
-            "admin:bbbbbbbbbbbbbbbb",
+            &curator(&db, tenant, "bob@example.invalid").await,
             "curator",
             Decision::Approve,
             digest,
         )
         .await
         .expect("third approval");
-    let distinct: std::collections::HashSet<_> = third.iter().map(|a| &a.actor_id).collect();
+    let distinct: std::collections::HashSet<_> = third
+        .iter()
+        .map(|a| a.actor_person.expect("the approval must name a person"))
+        .collect();
     assert_eq!(distinct.len(), 2, "two distinct curators in round 1");
 }
 
@@ -167,10 +198,11 @@ async fn approvals_for_different_digests_do_not_add_up() {
     db.migrate(&migration_dir()).await.expect("migrate");
     let (tenant, case) = seed(&db).await;
 
+    let alice = curator(&db, tenant, "digest-alice@example.invalid").await;
     db.record_approval(
         tenant,
         case,
-        "admin:aaaa",
+        &alice,
         "curator",
         Decision::Approve,
         "sha256:v1",
@@ -181,7 +213,7 @@ async fn approvals_for_different_digests_do_not_add_up() {
         .record_approval(
             tenant,
             case,
-            "admin:bbbb",
+            &curator(&db, tenant, "bob@example.invalid").await,
             "curator",
             Decision::Approve,
             "sha256:v2",
@@ -217,21 +249,15 @@ async fn a_rejection_blocks_the_round_and_a_new_round_starts_clean() {
     let digest = "sha256:artifact-v1";
 
     // round 1: one approve, one reject
-    db.record_approval(
-        tenant,
-        case,
-        "admin:aaaa",
-        "curator",
-        Decision::Approve,
-        digest,
-    )
-    .await
-    .expect("approve");
+    let alice = curator(&db, tenant, "round-alice@example.invalid").await;
+    db.record_approval(tenant, case, &alice, "curator", Decision::Approve, digest)
+        .await
+        .expect("approve");
     let (round, approvals) = db
         .record_approval(
             tenant,
             case,
-            "admin:bbbb",
+            &curator(&db, tenant, "bob@example.invalid").await,
             "curator",
             Decision::Reject,
             digest,
@@ -261,7 +287,7 @@ async fn a_rejection_blocks_the_round_and_a_new_round_starts_clean() {
         .record_approval(
             tenant,
             case,
-            "admin:aaaa",
+            &curator(&db, tenant, "alice@example.invalid").await,
             "curator",
             Decision::Approve,
             "sha256:v2",
